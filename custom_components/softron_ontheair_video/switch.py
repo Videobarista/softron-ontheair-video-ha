@@ -25,13 +25,17 @@ async def async_setup_entry(
 
 
 class OnTheAirVideoTimeMarkers(OnTheAirVideoEntity, SwitchEntity):
-    """Time markers (clocked items): start clips at their set time.
+    """Time markers (clocked items): the clock icon at the top of a playlist.
 
-    OnTheAir Video switches them on all playlists at once (4.5.7 and newer).
-    The state shown is the one of the playlist on air, or the front playlist.
+    Clips with a start date/time set in the inspector start by themselves at
+    that time while this is on. OnTheAir Video switches it on all playlists at
+    once (4.5.7 and newer); the state shown is the one of the playlist on air,
+    or the front playlist.
     """
 
     _attr_translation_key = "time_markers"
+    # A niche feature (clips with a start time); off unless someone enables it.
+    _attr_entity_registry_enabled_default = False
 
     def __init__(self, coordinator: OnTheAirVideoCoordinator) -> None:
         """Initialise the switch."""
@@ -48,9 +52,13 @@ class OnTheAirVideoTimeMarkers(OnTheAirVideoEntity, SwitchEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable time markers on all playlists."""
         self.coordinator.request_playlist_refresh()
-        await self._async_command(self.coordinator.client.async_set_clocked_items(True))
+        await self._async_command(
+            "time markers on", self.coordinator.client.async_set_clocked_items(True)
+        )
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Disable time markers on all playlists."""
         self.coordinator.request_playlist_refresh()
-        await self._async_command(self.coordinator.client.async_set_clocked_items(False))
+        await self._async_command(
+            "time markers off", self.coordinator.client.async_set_clocked_items(False)
+        )

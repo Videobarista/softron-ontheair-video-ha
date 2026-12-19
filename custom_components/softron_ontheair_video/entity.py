@@ -9,11 +9,19 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .api import OnTheAirVideoConnectionError, OnTheAirVideoError, OnTheAirVideoPermissionError
+from .api import (
+    OnTheAirVideoAuthError,
+    OnTheAirVideoConnectionError,
+    OnTheAirVideoError,
+    OnTheAirVideoRefusedError,
+)
 from .const import DOMAIN, MANUFACTURER, MODEL
 from .coordinator import OnTheAirVideoCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+MESSAGE_UNREACHABLE = "OnTheAir Video is not reachable"
+MESSAGE_LOGIN = "OnTheAir Video refused the login"
 
 
 class OnTheAirVideoEntity(CoordinatorEntity[OnTheAirVideoCoordinator]):
@@ -34,28 +42,41 @@ class OnTheAirVideoEntity(CoordinatorEntity[OnTheAirVideoCoordinator]):
             configuration_url=coordinator.client.base_url,
         )
 
-    async def _async_command(self, command: Awaitable[None]) -> None:
-        """Run a command and turn a refusal into a clean UI error.
+    @property
+    def available(self) -> bool:
+        """Unavailable while OnTheAir Video is not running or unreachable."""
+        data = self.coordinator.data
+        return super().available and data is not None and data.available
 
-        No traceback ends up in the Home Assistant log: the user gets a short
-        message in the frontend, the details go to the debug log.
+    async def _async_command(self, name: str, command: Awaitable[None]) -> None:
+        """Run a command; operating feedback goes to the Last message sensor.
+
+        * OnTheAir Video refusing a command ("nothing is playing", too low an
+          access level, the application not running) is operating feedback,
+          as in its own web interface: it is shown in the Last message sensor
+          and fired as an event, and never logged.
+        * Anything unexpected (an unknown endpoint, a server error, a broken
+          answer) is a technical fault: it is raised, so Home Assistant shows
+          and logs it.
         """
         self.coordinator.note_command()
         try:
             await command
+        except OnTheAirVideoRefusedError as err:
+            _LOGGER.debug("%s refused by OnTheAir Video: %s", name, err.reason)
+            self.coordinator.add_message(err.reason, name, err.status)
         except OnTheAirVideoConnectionError as err:
-            _LOGGER.debug("Command failed, application unreachable: %s", err)
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="command_unreachable"
-            ) from err
-        except OnTheAirVideoPermissionError as err:
-            _LOGGER.debug("Command not allowed for this user: %s", err)
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="permission"
-            ) from err
+            _LOGGER.debug("%s failed, application unreachable: %s", name, err)
+            self.coordinator.add_message(MESSAGE_UNREACHABLE, name)
+            return
+        except OnTheAirVideoAuthError as err:
+            _LOGGER.debug("%s failed, login refused: %s", name, err)
+            self.coordinator.add_message(MESSAGE_LOGIN, name)
+            return
         except OnTheAirVideoError as err:
-            _LOGGER.debug("Command refused by OnTheAir Video: %s", err)
             raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="command_refused"
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={"command": name, "error": str(err)},
             ) from err
         await self.coordinator.async_request_refresh()

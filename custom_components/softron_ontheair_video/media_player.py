@@ -58,7 +58,8 @@ class OnTheAirVideoMediaPlayer(OnTheAirVideoEntity, MediaPlayerEntity):
     @property
     def _online(self) -> bool:
         """Return True when the last poll reached the application."""
-        return self.coordinator.last_update_success and self.coordinator.data is not None
+        data = self.coordinator.data
+        return self.coordinator.last_update_success and data is not None and data.available
 
     @property
     def state(self) -> MediaPlayerState:
@@ -145,27 +146,27 @@ class OnTheAirVideoMediaPlayer(OnTheAirVideoEntity, MediaPlayerEntity):
         """
         data = self.coordinator.data
         if data is not None and data.is_paused:
-            await self._async_command(self.coordinator.client.async_resume())
+            await self._async_command("resume", self.coordinator.client.async_resume())
         elif data is not None and data.is_playing:
             return  # Already playing: "play" would restart the playlist.
         else:
-            await self._async_command(self.coordinator.client.async_play())
+            await self._async_command("play", self.coordinator.client.async_play())
 
     async def async_media_pause(self) -> None:
         """Pause playback (OnTheAir Video's pause toggles, so only when playing)."""
         data = self.coordinator.data
         if data is None or not data.is_playing:
             return
-        await self._async_command(self.coordinator.client.async_pause())
+        await self._async_command("pause", self.coordinator.client.async_pause())
 
     async def async_media_stop(self) -> None:
         """Stop playback."""
-        await self._async_command(self.coordinator.client.async_stop())
+        await self._async_command("stop", self.coordinator.client.async_stop())
 
     async def async_media_next_track(self) -> None:
         """Skip to the next clip."""
-        await self._async_command(self.coordinator.client.async_skip_next())
+        await self._async_command("skip next", self.coordinator.client.async_skip_next())
 
     async def async_media_previous_track(self) -> None:
         """Skip to the previous clip."""
-        await self._async_command(self.coordinator.client.async_skip_previous())
+        await self._async_command("skip previous", self.coordinator.client.async_skip_previous())

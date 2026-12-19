@@ -26,14 +26,14 @@
       },
       "zeroconf_confirm": {
         "title": "OnTheAir Video found",
-        "description": "Add {name} at {host}:{port}? Fill in a username and password only when authentication is enabled in OnTheAir Video.",
+        "description": "Add {name} at {host}:{port}? A login is only used when Require Authentication is on in OnTheAir Video.",
         "data": {
           "username": "Username",
           "password": "Password"
         },
         "data_description": {
-          "username": "Leave empty when authentication is off.",
-          "password": "Leave empty when authentication is off."
+          "username": "user1 is the user OnTheAir Video creates by default. Only used when OnTheAir Video asks for a login.",
+          "password": "Leave empty for a user without a password."
         }
       },
       "reauth_confirm": {
@@ -119,11 +119,14 @@
       }
     },
     "button": {
-      "cue_trigger": {
-        "name": "Cue trigger (space bar)"
+      "cue": {
+        "name": "Cue"
       },
       "skip_to_next_live": {
         "name": "Skip to next live"
+      },
+      "space_bar": {
+        "name": "Space bar"
       }
     },
     "camera": {
@@ -149,6 +152,9 @@
       },
       "fps": {
         "name": "Frame rate"
+      },
+      "last_message": {
+        "name": "Last message"
       },
       "next_clip": {
         "name": "Next clip"
@@ -198,14 +204,8 @@
     "unexpected_response": {
       "message": "Unexpected response from OnTheAir Video: {error}"
     },
-    "command_unreachable": {
-      "message": "OnTheAir Video is not reachable. Is the application running?"
-    },
-    "command_refused": {
-      "message": "OnTheAir Video refused this command."
-    },
-    "permission": {
-      "message": "The OnTheAir Video user has no permission for this command (needs access level 3, Modify And Control Playlists)."
+    "command_failed": {
+      "message": "The command {command} failed: {error}"
     }
   }
 }

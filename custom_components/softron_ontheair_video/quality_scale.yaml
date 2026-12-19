@@ -33,7 +33,12 @@ rules:
   unique-config-entry: done
 
   # Extras already in place (above Bronze)
-  action-exceptions: done
+  action-exceptions:
+    status: done
+    comment: >
+      Technical failures raise. A command OnTheAir Video refuses (nothing is
+      playing, no playlist open) is operating feedback: it goes to the Last
+      message sensor and an event instead of the Home Assistant log, by design.
   config-entry-unloading: done
   diagnostics: done
   discovery: done

@@ -28,6 +28,21 @@ class OnTheAirVideoSensorDescription(SensorEntityDescription):
     # Shows the running clock: only while such a sensor is enabled are
     # clock-only push messages published at all (at most once a second).
     clock: bool = False
+    # Stays available while OnTheAir Video is unreachable.
+    always_available: bool = False
+    coordinator_attrs_fn: Callable[[OnTheAirVideoCoordinator], dict[str, Any] | None] | None = None
+
+
+def _message_attrs(coordinator: OnTheAirVideoCoordinator) -> dict[str, Any] | None:
+    """Return when and for which command the last message came."""
+    message = coordinator.last_message
+    if message is None:
+        return None
+    return {
+        "command": message["command"],
+        "time": message["time"].isoformat(),
+        "http_status": message["status"],
+    }
 
 
 def _seconds(value: float | None) -> float | None:
@@ -38,6 +53,17 @@ def _seconds(value: float | None) -> float | None:
 
 
 SENSORS: tuple[OnTheAirVideoSensorDescription, ...] = (
+    # Operating feedback of OnTheAir Video (a refused command, ...), as its
+    # own web interface shows it; kept out of the Home Assistant log.
+    OnTheAirVideoSensorDescription(
+        key="last_message",
+        translation_key="last_message",
+        always_available=True,
+        value_fn=lambda coordinator, _: (
+            coordinator.last_message["message"] if coordinator.last_message else None
+        ),
+        coordinator_attrs_fn=_message_attrs,
+    ),
     OnTheAirVideoSensorDescription(
         key="status",
         translation_key="status",
@@ -188,8 +214,15 @@ class OnTheAirVideoSensor(OnTheAirVideoEntity, SensorEntity):
         await super().async_will_remove_from_hass()
 
     @property
+    def available(self) -> bool:
+        """Return availability; the message sensor stays available."""
+        return self.entity_description.always_available or super().available
+
+    @property
     def native_value(self) -> str | float | datetime | None:
         """Return the sensor value."""
+        if self.entity_description.always_available:
+            return self.entity_description.value_fn(self.coordinator, self.coordinator.data)
         if self.coordinator.data is None:
             return None
         return self.entity_description.value_fn(self.coordinator, self.coordinator.data)
@@ -197,6 +230,8 @@ class OnTheAirVideoSensor(OnTheAirVideoEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         """Return extra attributes."""
+        if self.entity_description.coordinator_attrs_fn is not None:
+            return self.entity_description.coordinator_attrs_fn(self.coordinator)
         if self.coordinator.data is None or self.entity_description.attrs_fn is None:
             return None
         return self.entity_description.attrs_fn(self.coordinator.data)

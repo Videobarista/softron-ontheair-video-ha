@@ -45,7 +45,7 @@ class OnTheAirVideoPreview(OnTheAirVideoEntity, Camera):
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """Return the current output frame."""
-        if not self.coordinator.last_update_success:
+        if not self.available:
             return None
         result = await self.coordinator.client.async_get_thumbnail()
         if result is None:

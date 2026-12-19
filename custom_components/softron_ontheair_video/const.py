@@ -42,7 +42,14 @@ MAX_WS_MESSAGE_BYTES: Final = 1_000_000
 MAX_STRING_LENGTH: Final = 500
 # How many playlist indexes are checked to find the front playlist while
 # nothing plays (OnTheAir Video has no "list all playlists" call).
-MAX_PLAYLIST_SCAN: Final = 10
+MAX_PLAYLIST_SCAN: Final = 16
+MAX_PLAYLISTS: Final = 50
+
+# Fired for every message of OnTheAir Video (a refused command, ...), so
+# automations can react; the same message shows in the Last message sensor.
+EVENT_MESSAGE: Final = "softron_ontheair_video_message"
+# OnTheAir Video's default user, created when a user is added and left as is.
+DEFAULT_USERNAME: Final = "user1"
 
 # WebSocket endpoint and the subprotocol the application requires. Softron
 # only sends messages to clients that announce a protocol it knows.

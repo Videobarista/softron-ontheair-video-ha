@@ -1,5 +1,22 @@
 # Changelog
 
+## v1.2.0 - 2026-12-19
+
+### Added
+- Last message sensor and `softron_ontheair_video_message` event: the reason OnTheAir Video gives when it refuses a command, shown like in its own web interface.
+- Cue button: puts the first frame ready without playing (the front playlist when nothing plays, the paused clip back to its first frame); play then starts it. Refused while a clip is on air.
+- Discovery suggests `user1`, OnTheAir Video's default user, with an empty password.
+
+### Changed
+- Refused commands and an unreachable OnTheAir Video no longer raise errors (which Home Assistant logged as ERROR); they go to Last message. Real faults are still raised and logged.
+- OnTheAir Video being quit is logged once as info (and once when it is back) instead of as an error.
+- The former Cue trigger button is now called Space bar and is disabled for new installations; Cue is the new button for cueing.
+- The Time markers switch is disabled for new installations (a niche feature).
+
+### Fixed
+- After closing a playlist and opening another, the front playlist was no longer found (closed playlists leave a gap in OnTheAir Video's numbering).
+- OnTheAir Video's reason for a refused command (HTTP 422) was dropped.
+
 ## v1.1.0 - 2026-12-19
 
 ### Added

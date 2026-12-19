@@ -19,6 +19,7 @@ from custom_components.softron_ontheair_video.api import (
     OnTheAirVideoConnectionError,
     OnTheAirVideoError,
     OnTheAirVideoPermissionError,
+    OnTheAirVideoRefusedError,
     async_is_local_host,
 )
 from custom_components.softron_ontheair_video.const import (
@@ -106,13 +107,70 @@ async def test_commands_are_get_and_check_success(session: ClientSession) -> Non
     )
     try:
         await client.async_resume()
-        await client.async_cue_trigger()
+        await client.async_space_bar()
         with pytest.raises(OnTheAirVideoError, match="Nothing is playing"):
             await client.async_stop()
         assert hits == [
             "GET /playback/resume",
             "GET /playback/cue_trigger",
             "GET /playback/stop",
+        ]
+    finally:
+        await server.close()
+
+
+async def test_422_carries_the_reason(session: ClientSession) -> None:
+    """A 422 is a refusal with OnTheAir Video's own reason, not a fault."""
+
+    async def refused(_: web.Request) -> web.Response:
+        return web.json_response({"success": False, "error": "No playlist is open"}, status=422)
+
+    client, server, _ = await _client(session, {("GET", "/playback/play"): refused})
+    try:
+        with pytest.raises(OnTheAirVideoRefusedError) as err:
+            await client.async_play()
+        assert err.value.reason == "No playlist is open"
+        assert err.value.status == 422
+    finally:
+        await server.close()
+
+
+async def test_422_without_a_reason(session: ClientSession) -> None:
+    """A bare 422 is still a refusal."""
+    client, server, _ = await _client(session, {("GET", "/playback/play"): _status(422)})
+    try:
+        with pytest.raises(OnTheAirVideoRefusedError):
+            await client.async_play()
+    finally:
+        await server.close()
+
+
+async def test_server_error_is_a_fault(session: ClientSession) -> None:
+    """A 500 is not operating feedback."""
+    client, server, _ = await _client(session, {("GET", "/playback/play"): _status(500)})
+    try:
+        with pytest.raises(OnTheAirVideoError) as err:
+            await client.async_play()
+        assert not isinstance(err.value, OnTheAirVideoRefusedError)
+    finally:
+        await server.close()
+
+
+async def test_cue_and_recue(session: ClientSession) -> None:
+    """Cue is a pause while stopped; re-cue pauses a clip at its first frame."""
+    client, server, hits = await _client(
+        session,
+        {
+            ("GET", "/playback/pause"): _json(OK),
+            ("GET", "/playlists/{n}/items/{m}/pause"): _json(OK),
+        },
+    )
+    try:
+        await client.async_cue()
+        await client.async_recue("PL 1", "ITEM-1")
+        assert hits == [
+            "GET /playback/pause",
+            "GET /playlists/PL%201/items/ITEM-1/pause?position_relative_seconds=0",
         ]
     finally:
         await server.close()

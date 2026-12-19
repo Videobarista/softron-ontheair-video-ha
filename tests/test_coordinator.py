@@ -9,9 +9,10 @@ from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_capture_events
 
-from custom_components.softron_ontheair_video.const import HEARTBEAT_INTERVAL
+from custom_components.softron_ontheair_video.api import OnTheAirVideoError
+from custom_components.softron_ontheair_video.const import EVENT_MESSAGE, HEARTBEAT_INTERVAL
 from custom_components.softron_ontheair_video.coordinator import (
     OnTheAirVideoCoordinator,
     _next_from_items,
@@ -286,6 +287,71 @@ async def test_hostile_strings_are_bounded(
     assert len(title) <= 500
     assert "\x00" not in title
     assert "\x1b" not in title
+
+
+async def test_front_playlist_after_the_first_was_closed(
+    coordinator: OnTheAirVideoCoordinator, mock_client: MagicMock
+) -> None:
+    """Index 0 closed (404): the scan skips the gap and finds the next one."""
+    mock_client.async_get_playing.return_value = dict(STOPPED)
+    looked_up: list[object] = []
+
+    async def get_playlist(playlist: str | int) -> dict:
+        looked_up.append(playlist)
+        if playlist == 2:
+            return {"unique_id": "PL-NEW", "name": "New show", "is_front": True}
+        raise OnTheAirVideoError("HTTP 404")
+
+    mock_client.async_get_playlist.side_effect = get_playlist
+    await coordinator.async_refresh()
+    assert coordinator.data.playlist_info.name == "New show"
+    assert looked_up == [0, 1, 2]
+
+    # Next time the known front playlist is asked for directly.
+    looked_up.clear()
+    coordinator.request_playlist_refresh()
+    await coordinator.async_refresh()
+    assert looked_up[0] == "PL-NEW"
+
+
+async def test_front_playlist_from_the_playlist_list(
+    coordinator: OnTheAirVideoCoordinator, mock_client: MagicMock
+) -> None:
+    """When OnTheAir Video lists its playlists, those are checked by id."""
+    mock_client.async_get_playing.return_value = dict(STOPPED)
+    mock_client.async_get_playlists.return_value = [{"unique_id": "PL-A"}, {"unique_id": "PL-B"}]
+
+    async def get_playlist(playlist: str | int) -> dict:
+        return {"unique_id": playlist, "name": playlist, "is_front": playlist == "PL-B"}
+
+    mock_client.async_get_playlist.side_effect = get_playlist
+    await coordinator.async_refresh()
+    assert coordinator.data.playlist_info.name == "PL-B"
+
+
+async def test_no_playlist_open_is_not_rescanned_every_poll(
+    coordinator: OnTheAirVideoCoordinator, mock_client: MagicMock
+) -> None:
+    """With no playlist open, the index scan runs once, then pauses."""
+    mock_client.async_get_playing.return_value = dict(STOPPED)
+    mock_client.async_get_playlist.side_effect = OnTheAirVideoError("HTTP 404")
+    await coordinator.async_refresh()
+    calls = mock_client.async_get_playlist.await_count
+    for _ in range(5):
+        await coordinator.async_refresh()
+    assert mock_client.async_get_playlist.await_count == calls
+    assert coordinator.data.playlist_info is None
+
+
+async def test_add_message_fires_an_event(
+    hass: HomeAssistant, coordinator: OnTheAirVideoCoordinator
+) -> None:
+    """Messages reach automations as an event."""
+    events = async_capture_events(hass, EVENT_MESSAGE)
+    coordinator.add_message("No playlist is open", "play", 422)
+    await hass.async_block_till_done()
+    assert coordinator.last_message["message"] == "No playlist is open"
+    assert events[0].data["command"] == "play"
 
 
 def test_next_clip_skips_comments_and_disabled_clips() -> None:

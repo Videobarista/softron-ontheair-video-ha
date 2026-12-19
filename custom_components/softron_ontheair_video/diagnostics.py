@@ -67,6 +67,16 @@ async def async_get_config_entry_diagnostics(
         },
         "connection": {
             "last_update_success": coordinator.last_update_success,
+            "reachable": bool(data and data.available),
+            "last_message": (
+                None
+                if coordinator.last_message is None
+                else {
+                    "message": coordinator.last_message["message"],
+                    "command": coordinator.last_message["command"],
+                    "time": coordinator.last_message["time"].isoformat(),
+                }
+            ),
             "push_active": coordinator.push_active,
             "host_is_local": coordinator.host_is_local,
             "update_interval": str(coordinator.update_interval),

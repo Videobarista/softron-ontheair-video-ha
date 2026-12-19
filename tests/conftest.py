@@ -121,6 +121,7 @@ def make_client(host: str = HOST, port: int = PORT) -> MagicMock:
     client.async_get_playing = AsyncMock(return_value=dict(PLAYING))
     client.async_get_info = AsyncMock(return_value=dict(INFO))
     client.async_get_playlist = AsyncMock(side_effect=get_playlist)
+    client.async_get_playlists = AsyncMock(return_value=[])
     client.async_get_playlist_items = AsyncMock(return_value=[dict(i) for i in ITEMS])
     client.async_get_thumbnail = AsyncMock(return_value=(b"\xff\xd8\xff\xe0jpeg", "image/jpeg"))
     client.async_check_connection = AsyncMock(return_value=dict(PLAYING))
@@ -132,7 +133,9 @@ def make_client(host: str = HOST, port: int = PORT) -> MagicMock:
         "async_stop",
         "async_skip_next",
         "async_skip_previous",
-        "async_cue_trigger",
+        "async_space_bar",
+        "async_cue",
+        "async_recue",
         "async_set_clocked_items",
     ):
         setattr(client, name, AsyncMock(return_value=None))

@@ -42,6 +42,7 @@ from .const import (
     MAX_ITEMS_JSON_BYTES,
     MAX_JSON_BYTES,
     MAX_PLAYLIST_ITEMS,
+    MAX_PLAYLISTS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -50,6 +51,7 @@ _IMAGE_CONTENT_TYPES = ("image/jpeg", "image/png", "image/gif", "image/webp")
 _CGNAT = ipaddress.ip_network("100.64.0.0/10")
 _LOCAL_SUFFIXES = (".local", ".lan", ".home", ".internal")
 _AUTH_STATUSES = (401, 403)
+_REASON_BYTES = 65_536
 
 
 class OnTheAirVideoError(Exception):
@@ -64,7 +66,21 @@ class OnTheAirVideoAuthError(OnTheAirVideoError):
     """Authentication failed or is required."""
 
 
-class OnTheAirVideoPermissionError(OnTheAirVideoError):
+class OnTheAirVideoRefusedError(OnTheAirVideoError):
+    """OnTheAir Video understood the request but did not carry it out.
+
+    This is operating feedback ("nothing is playing", "no playlist open"),
+    not a fault: it carries OnTheAir Video's own reason.
+    """
+
+    def __init__(self, reason: str, status: int | None = None) -> None:
+        """Keep the reason as OnTheAir Video gave it."""
+        super().__init__(reason)
+        self.reason = reason
+        self.status = status
+
+
+class OnTheAirVideoPermissionError(OnTheAirVideoRefusedError):
     """Logged in, but the user's access level does not allow this request."""
 
 
@@ -113,6 +129,24 @@ def _address_is_local(address: ipaddress.IPv4Address | ipaddress.IPv6Address) ->
     return bool(
         address.is_private or address.is_loopback or address.is_link_local or address.is_unspecified
     )
+
+
+def _reason(body: bytes | dict[str, Any]) -> str | None:
+    """Return the "error" text of a command response, cleaned and capped."""
+    data: Any = body
+    if isinstance(body, bytes):
+        try:
+            data = json.loads(body) if body else None
+        except ValueError:
+            text = body.decode("utf-8", "replace").strip()
+            data = {"error": text} if text and not text.startswith("<") else None
+    if not isinstance(data, dict):
+        return None
+    error = data.get("error")
+    if not isinstance(error, str):
+        return None
+    text = "".join(ch for ch in error if ch.isprintable()).strip()
+    return text[:200] or None
 
 
 def _segment(value: str | int) -> str:
@@ -302,6 +336,16 @@ class OnTheAirVideoClient:
                 "redirects are not followed for security reasons"
             )
 
+        if raise_for_status and response.status == 422:
+            # "Unprocessable entity": refused, with OnTheAir Video's reason.
+            try:
+                raw = await self._read_capped(response, _REASON_BYTES, path)
+            except (OnTheAirVideoError, TimeoutError, aiohttp.ClientError):
+                raw = b""
+            finally:
+                response.release()
+            raise OnTheAirVideoRefusedError(_reason(raw) or "Refused by OnTheAir Video", 422)
+
         if raise_for_status and response.status >= 400:
             response.release()
             raise OnTheAirVideoError(f"HTTP {response.status} on {path}")
@@ -356,9 +400,7 @@ class OnTheAirVideoClient:
         """Fire a control command and check Softron's command response."""
         data = await self._get_json(path, params)
         if isinstance(data, dict) and data.get("success") is False:
-            error = data.get("error")
-            detail = str(error)[:200] if error else "no reason given"
-            raise OnTheAirVideoError(f"{path} refused: {detail}")
+            raise OnTheAirVideoRefusedError(_reason(data) or "Refused by OnTheAir Video", 200)
         _LOGGER.debug("Command %s accepted", path)
 
     # -- reads ---------------------------------------------------------
@@ -376,6 +418,16 @@ class OnTheAirVideoClient:
         if isinstance(data, dict):
             return data
         raise OnTheAirVideoError("Playback status is not a JSON object")
+
+    async def async_get_playlists(self) -> list[dict[str, Any]]:
+        """Return the open playlists (``unique_id``, ``name``).
+
+        Not in the API documentation, but used by Softron's own sample pages.
+        """
+        data = await self._get_json("/playlists")
+        if not isinstance(data, list):
+            return []
+        return [item for item in data[:MAX_PLAYLISTS] if isinstance(item, dict)]
 
     async def async_get_playlist(self, playlist: str | int) -> dict[str, Any] | None:
         """Return one playlist's properties (loop, chain, cue, ...), without items."""
@@ -448,9 +500,24 @@ class OnTheAirVideoClient:
         """Skip to the previous clip."""
         await self._command("/playback/skip_previous")
 
-    async def async_cue_trigger(self) -> None:
-        """Press the space bar, as on the playout Mac (start the cued clip)."""
+    async def async_space_bar(self) -> None:
+        """Press the space bar, as on the playout Mac."""
         await self._command("/playback/cue_trigger")
+
+    async def async_cue(self) -> None:
+        """Cue the front playlist: its (selected) clip on its first frame, paused.
+
+        Documented behaviour of a pause while nothing plays; play then really
+        starts it. Only call this while nothing plays (pause toggles otherwise).
+        """
+        await self._command("/playback/pause")
+
+    async def async_recue(self, playlist: str, item: str) -> None:
+        """Cue a clip again on its first frame, paused (never plays it)."""
+        await self._command(
+            f"/playlists/{_segment(playlist)}/items/{_segment(item)}/pause",
+            {"position_relative_seconds": "0"},
+        )
 
     async def async_set_clocked_items(self, enabled: bool) -> None:
         """Enable or disable the time markers (clocked items) on all playlists."""

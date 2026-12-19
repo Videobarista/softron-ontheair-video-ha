@@ -26,14 +26,14 @@
       },
       "zeroconf_confirm": {
         "title": "OnTheAir Video gevonden",
-        "description": "{name} op {host}:{port} toevoegen? Vul alleen een gebruikersnaam en wachtwoord in als authenticatie aanstaat in OnTheAir Video.",
+        "description": "{name} op {host}:{port} toevoegen? Inloggen gebeurt alleen als Require Authentication aanstaat in OnTheAir Video.",
         "data": {
           "username": "Gebruikersnaam",
           "password": "Wachtwoord"
         },
         "data_description": {
-          "username": "Leeg laten als authenticatie uitstaat.",
-          "password": "Leeg laten als authenticatie uitstaat."
+          "username": "user1 is de gebruiker die OnTheAir Video standaard aanmaakt. Wordt alleen gebruikt als OnTheAir Video om een login vraagt.",
+          "password": "Leeg laten voor een gebruiker zonder wachtwoord."
         }
       },
       "reauth_confirm": {
@@ -119,11 +119,14 @@
       }
     },
     "button": {
-      "cue_trigger": {
-        "name": "Cue trigger (spatiebalk)"
+      "cue": {
+        "name": "Cue"
       },
       "skip_to_next_live": {
         "name": "Naar volgende live"
+      },
+      "space_bar": {
+        "name": "Spatiebalk"
       }
     },
     "camera": {
@@ -149,6 +152,9 @@
       },
       "fps": {
         "name": "Framerate"
+      },
+      "last_message": {
+        "name": "Laatste melding"
       },
       "next_clip": {
         "name": "Volgende clip"
@@ -198,14 +204,8 @@
     "unexpected_response": {
       "message": "Onverwacht antwoord van OnTheAir Video: {error}"
     },
-    "command_unreachable": {
-      "message": "OnTheAir Video is niet bereikbaar. Draait de applicatie?"
-    },
-    "command_refused": {
-      "message": "OnTheAir Video weigert dit commando."
-    },
-    "permission": {
-      "message": "Deze OnTheAir Video-gebruiker mag dit commando niet uitvoeren (nodig: niveau 3, Modify And Control Playlists)."
+    "command_failed": {
+      "message": "Het commando {command} is mislukt: {error}"
     }
   }
 }

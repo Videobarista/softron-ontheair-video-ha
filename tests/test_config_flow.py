@@ -169,6 +169,9 @@ async def test_zeroconf_flow_success(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "zeroconf_confirm"
     mock_client.async_probe.assert_awaited_once()
+    # OnTheAir Video's default user is filled in, the password is left empty.
+    fields = {str(key): key for key in result["data_schema"].schema}
+    assert fields["username"].description == {"suggested_value": "user1"}
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY

@@ -36,7 +36,8 @@ from a dashboard, a phone, a wall tablet or an automation.
 - 🎬 **Skip to the next live** with one button, for shows that switch between playlists and live sources
 - ⚡ **Instant**: push updates over OnTheAir Video's WebSocket, with polling as a safety net
 - 💤 **Calm when it is off**: OnTheAir Video quit, or the Mac asleep? The player simply shows *off* and picks up again as soon as the software runs
-- 🔁 **Playlist at a glance**: loop, chain and cue mode of the playlist on air, a time markers switch and a cue trigger button
+- 🔁 **Playlist at a glance**: loop, chain and cue mode of the playlist on air, and a **Cue** button that puts the first frame ready
+- 💬 **Feedback where you look**: when OnTheAir Video refuses something, the reason shows in *Last message* on your dashboard — like in its own web interface, and not in the Home Assistant log
 - 🔍 **Finds it for you**: OnTheAir Video announces itself on the network and shows up under Devices & services
 
 ## What you get
@@ -46,9 +47,11 @@ from a dashboard, a phone, a wall tablet or an automation.
 | **Media player** | Playing / paused / idle / off, the clip on air, its playlist, position and duration, the output as artwork; play (resumes a paused clip), pause, stop, next and previous |
 | **On air** | On while a clip plays out |
 | **Loop**, **Chain**, **Cue mode** | The settings of the playlist on air (or the front playlist when nothing plays); *Shuffle* is disabled by default |
-| **Time markers** (switch) | Clocked items on or off on all playlists, with the real state (OnTheAir Video 4.5.7 and newer) |
-| **Cue trigger (space bar)** | Button: does what the space bar does on the playout Mac — in cue mode it starts the cued clip |
-| **Skip to next live** | Button: leaves a live item; does nothing when no live item is playing |
+| **Cue** | Button: puts the first frame ready without playing (nothing on air: the front playlist; paused: the clip back to its first frame). *Play* then really starts it. Never interrupts a clip that is on air |
+| **Skip to next live** | Button: leaves a live item |
+| **Last message** | What OnTheAir Video answered when it refused a command ("No playlist opened", "Nothing is playing", ...) — also fired as the event `softron_ontheair_video_message` |
+| *Time markers* (switch) | Disabled by default: the clock icon of OnTheAir Video's playlists — clips with a start time start by themselves; switches all playlists (OnTheAir Video 4.5.7 and newer) |
+| *Space bar* | Disabled by default: the space bar of the playout Mac (in a cue-mode playlist it starts the cued clip) |
 | **Output preview** (camera) | Still frames of the video output, fetched only while you look |
 | **Current clip**, **Next clip**, **Playlist**, **Playback status** | Text sensors; the next clip is read from the playlist (comments and disabled clips skipped, "Play next" respected) |
 | **Clip ends**, **Playlist ends** | Timestamps: they render as live countdowns |
@@ -88,8 +91,12 @@ cards:
       - binary_sensor.ontheair_video_chain
       - binary_sensor.ontheair_video_cue_mode
       - switch.ontheair_video_time_markers
-  - type: button
-    entity: button.ontheair_video_cue_trigger_space_bar
+  - type: horizontal-stack
+    cards:
+      - type: button
+        entity: button.ontheair_video_cue
+      - type: tile
+        entity: sensor.ontheair_video_last_message
   - type: picture-entity
     entity: camera.ontheair_video_output_preview
     show_state: false
@@ -114,6 +121,24 @@ automation:
           entity_id: light.studio_warning
         data:
           color_name: orange
+```
+
+</details>
+
+<details>
+<summary><b>Automation: OnTheAir Video's messages as a notification</b></summary>
+
+```yaml
+automation:
+  - alias: "Playout message"
+    triggers:
+      - trigger: event
+        event_type: softron_ontheair_video_message
+    actions:
+      - action: persistent_notification.create
+        data:
+          title: "OnTheAir Video"
+          message: "{{ trigger.event.data.command }}: {{ trigger.event.data.message }}"
 ```
 
 </details>
@@ -199,10 +224,12 @@ recorder:
 
 - **Push first, polling as a safety net.** The integration listens on OnTheAir Video's WebSocket (`/playback`, protocol `playback_update_v1`). While messages stream in they are the truth and polling drops to a 30 s heartbeat that only fills in what push does not carry (playlist name, playlist end, next live); when push goes quiet, polling takes over at full speed. Right after a command the next poll shows its effect at once.
 - **Off is normal.** OnTheAir Video is software that gets quit and runs on a Mac that sleeps. Setup never fails because of that: the media player shows *off*, the rest is unavailable, and it reconnects on its own.
-- **Login.** With *Require Authentication* on in OnTheAir Video, the integration logs in with `PUT /authorize` and uses the token it gets; after a restart of OnTheAir Video it logs in again by itself. Without authentication the password is never sent. To control playback the user needs the level *Modify And Control Playlists*.
+- **Login.** When discovered, the setup suggests `user1`, the user OnTheAir Video creates by default. With *Require Authentication* on in OnTheAir Video, the integration logs in with `PUT /authorize` and uses the token it gets; after a restart of OnTheAir Video it logs in again by itself. Without authentication the password is never sent. To control playback the user needs the level *Modify And Control Playlists*.
 - **Refused password.** Home Assistant asks for new credentials (re-authentication), the rest of your setup is untouched.
 - **New address.** Use *Reconfigure* on the entry to change host, port or HTTPS settings.
-- **Commands it refuses** show a short message in the frontend instead of an error in the log.
+- **Messages, not log noise.** When OnTheAir Video refuses a command ("No playlist opened", "Nothing is playing", a user without the right access level) or is not running, the reason goes to *Last message* and the event `softron_ontheair_video_message` — never to the log. OnTheAir Video being quit is logged once as info, and once when it is back. Only real faults (an unexpected answer, a server error) go to the log.
+- **Cue.** Uses OnTheAir Video's own behaviour: a pause while nothing plays cues the front playlist on its first frame; a paused clip is cued again on its first frame. Play then starts it.
+- **Front playlist.** With nothing on air the integration shows the settings of the front playlist; closed playlists leave a gap in OnTheAir Video's numbering, which is skipped.
 - **Removal.** Delete the entry under Settings → Devices & Services, then remove the integration in HACS and restart.
 
 </details>

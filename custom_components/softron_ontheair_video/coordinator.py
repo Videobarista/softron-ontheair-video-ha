@@ -50,6 +50,7 @@ from .api import (
 from .const import (
     DEFAULT_FPS,
     DOMAIN,
+    EVENT_MESSAGE,
     HEARTBEAT_INTERVAL,
     MAX_PLAYLIST_SCAN,
     MAX_STRING_LENGTH,
@@ -260,6 +261,10 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
 
         self._playlist_info: PlaylistInfo | None = None
         self._playlist_refresh_needed = True
+        self._front_id: str | None = None
+        self._front_retry_cycle = 0
+        # The last message of OnTheAir Video (a refused command, ...).
+        self.last_message: dict[str, Any] | None = None
         self._items: list[dict[str, Any]] = []
         self._items_key: tuple[str | None, str | None] = (None, None)
         self._items_failed_key: tuple[str | None, str | None] | None = None
@@ -267,6 +272,7 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
         self._next_live_from_items: str | None = None
         self._item_fps: float | None = None
         self._info_needed = True
+        self._reachable = True
         self._previous: OnTheAirVideoData = OnTheAirVideoData()
 
     # -- push ----------------------------------------------------------
@@ -353,20 +359,33 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
                 translation_domain=DOMAIN, translation_key="invalid_auth"
             ) from err
         except OnTheAirVideoConnectionError as err:
-            # The Mac is off or OnTheAir Video is not running.
+            # The Mac is off or OnTheAir Video is not running. That is normal
+            # use, not a fault: the media player shows "off", the rest is
+            # unavailable, and the log gets one info line (and one when back).
+            if self._reachable:
+                self._reachable = False
+                _LOGGER.info(
+                    "OnTheAir Video at %s is not reachable (%s); will keep trying",
+                    self.client.host,
+                    type(err.__cause__).__name__ if err.__cause__ else err,
+                )
             self._info_needed = True
             self.client.invalidate_token()
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="cannot_connect",
-                translation_placeholders={"error": str(err)},
-            ) from err
+            self._pushed = {}
+            self._pushed_times = {}
+            offline = OnTheAirVideoData(available=False, fps=self.fallback_fps)
+            self._previous = offline
+            return offline
         except OnTheAirVideoError as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="unexpected_response",
                 translation_placeholders={"error": str(err)},
             ) from err
+
+        if not self._reachable:
+            self._reachable = True
+            _LOGGER.info("OnTheAir Video at %s is reachable again", self.client.host)
 
         now = dt_util.utcnow()
         if (
@@ -460,20 +479,75 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
             return
 
         # Nothing plays: show the front playlist, the one a "play" would start.
+        if self._cycle < self._front_retry_cycle:
+            return
+        front = await self._async_find_front_playlist()
+        if front is None:
+            # No playlist open: look again in a while, not on every poll.
+            self._front_retry_cycle = self._cycle + PLAYLIST_REFRESH_EVERY * 3
+            self._playlist_info = None
+            return
+        self._front_id = _clean_str(front.get("unique_id"))
+        self._playlist_info = _playlist_info(front, playing=False)
+
+    async def _async_find_front_playlist(self) -> dict[str, Any] | None:
+        """Find the front playlist without a "list all" call being guaranteed.
+
+        First the last one found, then the list Softron's sample pages use,
+        then by index. Indexes follow the opening order and are not reused, so
+        a closed playlist leaves a gap that is skipped.
+        """
+        if self._front_id is not None:
+            data = await self._optional(self.client.async_get_playlist(self._front_id))
+            if isinstance(data, dict) and data.get("is_front") is True:
+                return data
+
+        listed = await self._optional(self.client.async_get_playlists())
+        candidates: list[str | int] = [
+            unique_id
+            for item in (listed if isinstance(listed, list) else [])
+            if (unique_id := _clean_str(item.get("unique_id")))
+        ]
+        if not candidates:
+            candidates = list(range(MAX_PLAYLIST_SCAN))
+
         first: dict[str, Any] | None = None
-        for index in range(MAX_PLAYLIST_SCAN):
-            data = await self._optional(self.client.async_get_playlist(index))
+        for candidate in candidates:
+            data = await self._optional(self.client.async_get_playlist(candidate))
             if not isinstance(data, dict):
-                break
+                continue  # closed playlist: its index stays empty
             first = first or data
             if data.get("is_front") is True:
-                self._playlist_info = _playlist_info(data, playing=False)
-                return
-        self._playlist_info = _playlist_info(first, playing=False) if first else None
+                return data
+        return first
 
     def request_playlist_refresh(self) -> None:
         """Re-read playlist properties on the next poll (after a change)."""
         self._playlist_refresh_needed = True
+        self._front_retry_cycle = 0
+
+    def add_message(self, message: str, command: str, status: int | None = None) -> None:
+        """Show operating feedback of OnTheAir Video in Home Assistant.
+
+        Refused commands are feedback, not faults: they go to the Last message
+        sensor and an event, never to the Home Assistant log.
+        """
+        now = dt_util.utcnow()
+        self.last_message = {
+            "message": message,
+            "command": command,
+            "time": now,
+            "status": status,
+        }
+        self.hass.bus.async_fire(
+            EVENT_MESSAGE,
+            {
+                "entry_id": self.config_entry.entry_id,
+                "message": message,
+                "command": command,
+            },
+        )
+        self.async_update_listeners()
 
     async def _async_update_items(self, merged: dict[str, Any]) -> None:
         """Work out the next clip when the clip on air changes."""

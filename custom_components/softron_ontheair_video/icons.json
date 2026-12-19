@@ -30,11 +30,14 @@
       }
     },
     "button": {
-      "cue_trigger": {
-        "default": "mdi:keyboard-space"
+      "cue": {
+        "default": "mdi:skip-backward"
       },
       "skip_to_next_live": {
         "default": "mdi:skip-next-circle"
+      },
+      "space_bar": {
+        "default": "mdi:keyboard-space"
       }
     },
     "camera": {
@@ -91,6 +94,9 @@
       },
       "timecode": {
         "default": "mdi:clock-digital"
+      },
+      "last_message": {
+        "default": "mdi:message-alert-outline"
       }
     },
     "switch": {

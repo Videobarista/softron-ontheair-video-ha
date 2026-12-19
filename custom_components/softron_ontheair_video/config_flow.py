@@ -43,6 +43,7 @@ from .const import (
     DEFAULT_NAME,
     DEFAULT_PORT,
     DEFAULT_SCAN_INTERVAL,
+    DEFAULT_USERNAME,
     DOMAIN,
 )
 
@@ -214,7 +215,8 @@ class OnTheAirVideoConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="zeroconf_confirm",
-            data_schema=_credentials_schema({}),
+            # OnTheAir Video's default user; only used if it asks for a login.
+            data_schema=_credentials_schema({CONF_USERNAME: DEFAULT_USERNAME}),
             description_placeholders={
                 "name": self._discovered[CONF_NAME],
                 "host": self._discovered[CONF_HOST],
