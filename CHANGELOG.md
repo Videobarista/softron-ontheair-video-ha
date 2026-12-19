@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.1 - 2026-12-19
+
+### Changed
+- The manifest now declares its category (Media & entertainment → TV & streaming) and its connectivity (network), as Home Assistant and HACS now expect.
+- Dependabot bundles all GitHub Actions updates into one pull request.
+
 ## v1.0.0 - 2026-12-19
 
 ### Added
