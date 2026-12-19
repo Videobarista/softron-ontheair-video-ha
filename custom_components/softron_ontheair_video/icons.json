@@ -97,6 +97,9 @@
       },
       "last_message": {
         "default": "mdi:message-alert-outline"
+      },
+      "video_output": {
+        "default": "mdi:video-input-hdmi"
       }
     },
     "switch": {

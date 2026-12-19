@@ -15,13 +15,10 @@ from .api import (
     OnTheAirVideoError,
     OnTheAirVideoRefusedError,
 )
-from .const import DOMAIN, MANUFACTURER, MODEL
+from .const import DOMAIN, MANUFACTURER, MESSAGE_LOGIN, MESSAGE_UNREACHABLE, MODEL
 from .coordinator import OnTheAirVideoCoordinator
 
 _LOGGER = logging.getLogger(__name__)
-
-MESSAGE_UNREACHABLE = "OnTheAir Video is not reachable"
-MESSAGE_LOGIN = "OnTheAir Video refused the login"
 
 
 class OnTheAirVideoEntity(CoordinatorEntity[OnTheAirVideoCoordinator]):
@@ -65,6 +62,7 @@ class OnTheAirVideoEntity(CoordinatorEntity[OnTheAirVideoCoordinator]):
         except OnTheAirVideoRefusedError as err:
             _LOGGER.debug("%s refused by OnTheAir Video: %s", name, err.reason)
             self.coordinator.add_message(err.reason, name, err.status)
+            return
         except OnTheAirVideoConnectionError as err:
             _LOGGER.debug("%s failed, application unreachable: %s", name, err)
             self.coordinator.add_message(MESSAGE_UNREACHABLE, name)
@@ -79,4 +77,6 @@ class OnTheAirVideoEntity(CoordinatorEntity[OnTheAirVideoCoordinator]):
                 translation_key="command_failed",
                 translation_placeholders={"command": name, "error": str(err)},
             ) from err
+        # Accepted: an earlier refusal no longer applies.
+        self.coordinator.clear_message()
         await self.coordinator.async_request_refresh()

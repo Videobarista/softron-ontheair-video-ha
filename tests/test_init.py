@@ -114,7 +114,10 @@ async def test_setup_and_states(
     assert hass.states.get(LOOP).attributes["playlist"] == "Evening show"
     assert hass.states.get(TIME_MARKERS) is None  # niche: off by default
     assert hass.states.get(CUE_BUTTON) is not None
-    assert hass.states.get(LAST_MESSAGE).state == "unknown"
+    assert hass.states.get(LAST_MESSAGE).state == "OK"
+    assert hass.states.get("sensor.ontheair_video_video_output").state == (
+        "Virtual Output (1080i 50)"
+    )
     assert hass.states.get(PREVIEW) is not None
     # Running clocks are off by default (recorder).
     assert hass.states.get(TIMECODE_SENSOR) is None
@@ -338,6 +341,28 @@ async def test_refusal_goes_to_last_message_not_the_log(
     assert state.state == message
     assert state.attributes["command"] == "pause"
     assert events[-1].data["message"] == message
+
+
+async def test_last_message_back_to_ok_after_an_accepted_command(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """A refusal shows until the next command is accepted, then OK again."""
+    await _setup(hass, mock_config_entry)
+    mock_client.async_pause.side_effect = OnTheAirVideoRefusedError("Not now", 422)
+    await hass.services.async_call(
+        MP_DOMAIN, SERVICE_MEDIA_PAUSE, {ATTR_ENTITY_ID: MEDIA_PLAYER}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(LAST_MESSAGE).state == "Not now"
+
+    mock_client.async_pause.side_effect = None
+    await hass.services.async_call(
+        MP_DOMAIN, SERVICE_MEDIA_PAUSE, {ATTR_ENTITY_ID: MEDIA_PLAYER}, blocking=True
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get(LAST_MESSAGE)
+    assert state.state == "OK"
+    assert "command" not in state.attributes
 
 
 async def test_last_message_stays_available_offline(

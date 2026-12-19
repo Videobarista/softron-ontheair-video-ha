@@ -343,6 +343,125 @@ async def test_no_playlist_open_is_not_rescanned_every_poll(
     assert coordinator.data.playlist_info is None
 
 
+async def test_no_playlist_open_is_looked_for_again_later(
+    coordinator: OnTheAirVideoCoordinator,
+    mock_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A playlist opened after "none open" is found within half a minute."""
+    mock_client.async_get_playing.return_value = dict(STOPPED)
+    mock_client.async_get_playlist.side_effect = OnTheAirVideoError("HTTP 404")
+    await coordinator.async_refresh()
+    assert coordinator.data.playlist_info is None
+
+    async def get_playlist(playlist: str | int) -> dict:
+        if playlist == 20:  # many playlists were opened and closed before
+            return {"unique_id": "PL-20", "name": "Late show", "is_front": True}
+        raise OnTheAirVideoError("HTTP 404")
+
+    mock_client.async_get_playlist.side_effect = get_playlist
+    freezer.tick(timedelta(seconds=31))
+    await coordinator.async_refresh()
+    assert coordinator.data.playlist_info.name == "Late show"
+
+
+async def test_playlist_on_air_is_remembered_after_stop(
+    coordinator: OnTheAirVideoCoordinator, mock_client: MagicMock
+) -> None:
+    """After a stop the playlist that was on air is shown, without a scan."""
+    await coordinator.async_refresh()
+    assert coordinator.data.playlist_info.playing is True
+
+    mock_client.async_get_playing.return_value = dict(STOPPED)
+    mock_client.async_get_playlist.reset_mock()
+    coordinator.request_playlist_refresh()
+    await coordinator.async_refresh()
+    info = coordinator.data.playlist_info
+    assert info.name == "Evening show"
+    assert info.playing is False
+    assert [call.args[0] for call in mock_client.async_get_playlist.await_args_list] == ["PL-1"]
+
+
+async def test_shuffle_change_shows_within_seconds_while_pushing(
+    hass: HomeAssistant,
+    coordinator: OnTheAirVideoCoordinator,
+    mock_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """While push streams (slow heartbeat), loop and shuffle still follow quickly.
+
+    The next clip is worked out again from the list in memory; the clip list is
+    not downloaded again for that.
+    """
+    await coordinator.async_refresh()
+    coordinator.handle_push(dict(PUSH))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert coordinator.data.next_title == "Bumper 03"
+    items_reads = mock_client.async_get_playlist_items.await_count
+
+    playlist = await mock_client.async_get_playlist("PL-1")
+    mock_client.async_get_playlist.side_effect = None
+    mock_client.async_get_playlist.return_value = {**playlist, "shuffle": True}
+    freezer.tick(timedelta(seconds=6))
+    coordinator.handle_push(dict(PUSH))
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert coordinator.data.playlist_info.shuffle is True
+    assert coordinator.data.next_title is None  # OnTheAir Video picks at random
+    assert mock_client.async_get_playlist_items.await_count == items_reads
+
+
+async def test_playlist_check_publishes_nothing_when_unchanged(
+    hass: HomeAssistant,
+    coordinator: OnTheAirVideoCoordinator,
+    mock_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The playlist check is silent unless something really changed (recorder)."""
+    await coordinator.async_refresh()
+    coordinator.handle_push(dict(PUSH))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    updates: list[None] = []
+    coordinator.async_add_listener(lambda: updates.append(None))
+    reads = mock_client.async_get_playlist.await_count
+
+    freezer.tick(timedelta(seconds=6))
+    # The clip simply played on for 6 seconds.
+    coordinator.handle_push({**PUSH, "item_elapsed_time": 25.5, "item_remaining_time": 34.5})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert mock_client.async_get_playlist.await_count == reads + 1
+    assert updates == []
+
+
+async def test_edited_playlist_is_read_again(
+    hass: HomeAssistant,
+    coordinator: OnTheAirVideoCoordinator,
+    mock_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Clips added to the playlist on air change the next clip without waiting."""
+    await coordinator.async_refresh()
+    playlist = await mock_client.async_get_playlist("PL-1")
+    mock_client.async_get_playlist.side_effect = None
+    mock_client.async_get_playlist.return_value = {**playlist, "total_items": 7}
+    new_items = [dict(i) for i in ITEMS]
+    new_items.insert(2, {"unique_id": "ITEM-N", "name": "Breaking news", "clip_type": 0})
+    mock_client.async_get_playlist_items.return_value = new_items
+
+    freezer.tick(timedelta(seconds=6))
+    await coordinator.async_refresh()
+    assert coordinator.data.next_title == "Breaking news"
+
+
+async def test_accepted_command_clears_the_message(
+    hass: HomeAssistant, coordinator: OnTheAirVideoCoordinator
+) -> None:
+    """clear_message puts the Last message back to OK."""
+    coordinator.add_message("Could not skip to next", "skip_to_next_live", 422)
+    coordinator.clear_message()
+    assert coordinator.last_message is None
+
+
 async def test_add_message_fires_an_event(
     hass: HomeAssistant, coordinator: OnTheAirVideoCoordinator
 ) -> None:

@@ -49,7 +49,7 @@ from a dashboard, a phone, a wall tablet or an automation.
 | **Loop**, **Chain**, **Cue mode** | The settings of the playlist on air (or the front playlist when nothing plays); *Shuffle* is disabled by default |
 | **Cue** | Button: puts the first frame ready without playing (nothing on air: the front playlist; paused: the clip back to its first frame). *Play* then really starts it. Never interrupts a clip that is on air |
 | **Skip to next live** | Button: leaves a live item |
-| **Last message** | What OnTheAir Video answered when it refused a command ("No playlist opened", "Nothing is playing", ...) — also fired as the event `softron_ontheair_video_message` |
+| **Last message** | `OK`, or what OnTheAir Video answered when it refused a command ("No playlist opened", "Nothing is playing", ...); back to `OK` as soon as a command is accepted. Also fired as the event `softron_ontheair_video_message` |
 | *Time markers* (switch) | Disabled by default: the clock icon of OnTheAir Video's playlists — clips with a start time start by themselves; switches all playlists (OnTheAir Video 4.5.7 and newer) |
 | *Space bar* | Disabled by default: the space bar of the playout Mac (in a cue-mode playlist it starts the cued clip) |
 | **Output preview** (camera) | Still frames of the video output, fetched only while you look |
@@ -58,11 +58,12 @@ from a dashboard, a phone, a wall tablet or an automation.
 | **Clip duration** | Seconds, with the `HH:MM:SS` timecode as an attribute |
 | *Next live*, *Next live starts* | Disabled by default: the next live item and when it starts |
 | *Timecode*, *Elapsed*, *Remaining* | Disabled by default: the running clock of the clip (`HH:MM:SS:FF`, seconds); see [Keeping the database small](#keeping-the-database-small) |
+| **Video output** | The output device and format of the playlist, eg. `Virtual Output (1080i 59.94)` |
 | **Update mode**, **Address**, *Frame rate* | Diagnostics |
 
 The device shows the OnTheAir Video version and build.
 
-<sub>Loop, chain and cue mode are shown, not switched: OnTheAir Video's API only changes them by sending a playlist back in full, which on a playlist that is on air could change its clips.</sub>
+<sub>Loop, chain and cue mode are shown, not switched: OnTheAir Video's API only changes them by sending a playlist back in full, which on a playlist that is on air could change its clips. The same goes for the video output: its format and frame rate can be read, but OnTheAir Video's API has no call to change them.</sub>
 
 ## Dashboard ideas
 
@@ -229,7 +230,8 @@ recorder:
 - **New address.** Use *Reconfigure* on the entry to change host, port or HTTPS settings.
 - **Messages, not log noise.** When OnTheAir Video refuses a command ("No playlist opened", "Nothing is playing", a user without the right access level) or is not running, the reason goes to *Last message* and the event `softron_ontheair_video_message` — never to the log. OnTheAir Video being quit is logged once as info, and once when it is back. Only real faults (an unexpected answer, a server error) go to the log.
 - **Cue.** Uses OnTheAir Video's own behaviour: a pause while nothing plays cues the front playlist on its first frame; a paused clip is cued again on its first frame. Play then starts it.
-- **Front playlist.** With nothing on air the integration shows the settings of the front playlist; closed playlists leave a gap in OnTheAir Video's numbering, which is skipped.
+- **Front playlist.** With nothing on air the integration shows the settings of the front playlist (or of the playlist that was on air last); closed playlists leave a gap in OnTheAir Video's numbering, which is skipped.
+- **Playlist changes.** Loop, chain, shuffle and the video output are checked every 5 seconds with one small request, also while push is streaming; nothing is written unless something changed. A switch of loop or shuffle changes *Next clip* straight away; clips added or removed make the integration read the clip list again.
 - **Removal.** Delete the entry under Settings → Devices & Services, then remove the integration in HACS and restart.
 
 </details>

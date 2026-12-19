@@ -25,9 +25,15 @@ DEFAULT_TIMEOUT: Final = 10
 # heartbeat that only confirms the application is still answering.
 HEARTBEAT_INTERVAL: Final = 30
 
-# Playlist properties (loop, chain, cue, ...) change rarely; they are
-# refreshed every N polls, and at once when the playlist on air changes.
-PLAYLIST_REFRESH_EVERY: Final = 5
+# Playlist properties (loop, chain, cue, shuffle, ...) are checked this often
+# (seconds) with one small request, and at once when the playlist on air
+# changes. Nothing is published unless something really changed.
+PLAYLIST_CHECK_INTERVAL: Final = 5
+# The clip list itself (for "Next clip") is re-read when the playlist's size or
+# duration changes, and at least this often (seconds) while a clip is on air.
+ITEMS_REFRESH_INTERVAL: Final = 60
+# With no playlist open, look for one again after this many seconds.
+FRONT_RETRY_INTERVAL: Final = 30
 
 # Hard safety limits on everything the application sends us. OnTheAir Video
 # runs on a machine we do not control, so no single response may be allowed
@@ -40,14 +46,19 @@ MAX_PLAYLIST_ITEMS: Final = 5_000
 MAX_IMAGE_BYTES: Final = 8_000_000
 MAX_WS_MESSAGE_BYTES: Final = 1_000_000
 MAX_STRING_LENGTH: Final = 500
-# How many playlist indexes are checked to find the front playlist while
-# nothing plays (OnTheAir Video has no "list all playlists" call).
-MAX_PLAYLIST_SCAN: Final = 16
+# How many playlist indexes are checked to find the front playlist when the
+# (undocumented) list of open playlists is not available. Indexes are not
+# reused after a playlist is closed, so they keep growing during a session.
+MAX_PLAYLIST_SCAN: Final = 32
 MAX_PLAYLISTS: Final = 50
 
 # Fired for every message of OnTheAir Video (a refused command, ...), so
 # automations can react; the same message shows in the Last message sensor.
 EVENT_MESSAGE: Final = "softron_ontheair_video_message"
+# What the Last message sensor shows while there is nothing to report.
+MESSAGE_OK: Final = "OK"
+MESSAGE_UNREACHABLE: Final = "OnTheAir Video is not reachable"
+MESSAGE_LOGIN: Final = "OnTheAir Video refused the login"
 # OnTheAir Video's default user, created when a user is added and left as is.
 DEFAULT_USERNAME: Final = "user1"
 

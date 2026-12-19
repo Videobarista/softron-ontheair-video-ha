@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.3.0 - 2026-12-19
+
+### Added
+- Video output sensor: the output device and format of the playlist (eg. "Virtual Output (1080i 59.94)"). OnTheAir Video's API can read it, not change it.
+
+### Changed
+- Last message shows `OK` instead of unknown when there is nothing to report, and goes back to `OK` as soon as a command is accepted (or OnTheAir Video is reachable again).
+- Loop, Chain, Cue mode, Shuffle and Time markers are checked every 5 seconds, also while push streams (before: every few polls, which with push meant minutes). Nothing is written unless something changed.
+- A change of loop or shuffle updates Next clip straight away, from the clip list in memory; clips added to or removed from the playlist on air make the list be read again, and it is refreshed once a minute while a clip plays.
+
+### Fixed
+- Loop, Chain and Cue mode went unknown after a stop when the front playlist could not be found by number: the playlist that was on air is now remembered and shown, and up to 32 playlist numbers are checked (numbers are not reused after a playlist is closed).
+- With no playlist open, a newly opened playlist is found within 30 seconds, also while push updates are active (before: up to 7.5 minutes).
+
 ## v1.2.0 - 2026-12-19
 
 ### Added

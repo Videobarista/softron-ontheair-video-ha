@@ -75,6 +75,9 @@ PLAYLIST: dict[str, Any] = {
     "enable_clocked_items": True,
     "is_front": True,
     "has_on_air_item": True,
+    "player_description": "Virtual Output (1080i 50)",
+    "total_items": 6,
+    "duration": 600.0,
 }
 ITEMS: list[dict[str, Any]] = [
     {"unique_id": "ITEM-0", "name": "Leader", "clip_type": 0},

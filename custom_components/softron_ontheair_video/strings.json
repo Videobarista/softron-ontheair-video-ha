@@ -186,6 +186,9 @@
           "push": "Push",
           "polling": "Polling"
         }
+      },
+      "video_output": {
+        "name": "Video output"
       }
     },
     "switch": {

@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import OnTheAirVideoConfigEntry
+from .const import MESSAGE_OK
 from .coordinator import OnTheAirVideoCoordinator, OnTheAirVideoData
 from .entity import OnTheAirVideoEntity
 
@@ -60,7 +61,7 @@ SENSORS: tuple[OnTheAirVideoSensorDescription, ...] = (
         translation_key="last_message",
         always_available=True,
         value_fn=lambda coordinator, _: (
-            coordinator.last_message["message"] if coordinator.last_message else None
+            coordinator.last_message["message"] if coordinator.last_message else MESSAGE_OK
         ),
         coordinator_attrs_fn=_message_attrs,
     ),
@@ -166,6 +167,12 @@ SENSORS: tuple[OnTheAirVideoSensorDescription, ...] = (
         translation_key="address",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda coordinator, _: f"{coordinator.client.host}:{coordinator.client.port}",
+    ),
+    OnTheAirVideoSensorDescription(
+        key="video_output",
+        translation_key="video_output",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda _, data: data.playlist_info.player if data.playlist_info else None,
     ),
     OnTheAirVideoSensorDescription(
         key="fps",
