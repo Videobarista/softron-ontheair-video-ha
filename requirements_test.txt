@@ -1,0 +1,5 @@
+# Installs Home Assistant and the matching pytest plugins.
+# Pinned for reproducible runs; Dependabot keeps it up to date.
+pytest-homeassistant-custom-component==0.13.375
+# Needed to import Home Assistant's camera component (the output preview).
+PyTurboJPEG==2.6.1

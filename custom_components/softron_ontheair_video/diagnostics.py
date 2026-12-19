@@ -1,46 +1,89 @@
-"""Diagnostics for Softron OnTheAir Video."""
+"""Diagnostics for Softron OnTheAir Video.
+
+The raw payloads are included because Softron only publishes the full API
+from the running application. They are scrubbed first: credentials, the host
+and every file path or URL (which reveal folder names on the playout Mac).
+"""
 
 from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.components.diagnostics import async_redact_data
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN
-from .coordinator import OnTheAirVideoCoordinator
+from . import OnTheAirVideoConfigEntry
 
-TO_REDACT = {CONF_HOST, CONF_USERNAME, CONF_PASSWORD}
+TO_REDACT_ENTRY = {CONF_HOST, CONF_USERNAME, CONF_PASSWORD}
+TO_REDACT_KEYS = {
+    "url",
+    "path",
+    "file_path",
+    "filepath",
+    "file_url",
+    "media_url",
+    "folder",
+    "ip",
+    "ip_address",
+    "host",
+    "username",
+    "password",
+    "token",
+}
+_MAX_DEPTH = 6
+
+
+def _scrub(value: Any, depth: int = 0) -> Any:
+    """Redact paths, URLs and secrets anywhere in a payload."""
+    if depth > _MAX_DEPTH:
+        return REDACTED
+    if isinstance(value, dict):
+        return {
+            key: REDACTED if str(key).lower() in TO_REDACT_KEYS else _scrub(item, depth + 1)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_scrub(item, depth + 1) for item in value[:20]]
+    if isinstance(value, str):
+        lowered = value.lower()
+        if value.startswith(("/", "~")) or "://" in lowered or ":\\" in value:
+            return REDACTED
+    return value
 
 
 async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: OnTheAirVideoConfigEntry
 ) -> dict[str, Any]:
-    """Return diagnostics, including the raw API payloads."""
-    coordinator: OnTheAirVideoCoordinator = hass.data[DOMAIN][entry.entry_id]
+    """Return diagnostics, including the scrubbed raw API payloads."""
+    coordinator = entry.runtime_data
     data = coordinator.data
 
     return {
         "entry": {
-            "data": async_redact_data(dict(entry.data), TO_REDACT),
+            "data": async_redact_data(dict(entry.data), TO_REDACT_ENTRY),
             "options": dict(entry.options),
         },
-        "raw": {
-            "playback": data.raw_playback if data else None,
-            "current_item": data.raw_current_item if data else None,
-            "playlists": data.raw_playlists if data else None,
+        "connection": {
+            "last_update_success": coordinator.last_update_success,
+            "push_active": coordinator.push_active,
+            "host_is_local": coordinator.host_is_local,
+            "update_interval": str(coordinator.update_interval),
         },
-        "parsed": {
-            "status": data.status if data else None,
-            "is_playing": data.is_playing if data else None,
-            "is_paused": data.is_paused if data else None,
-            "title": data.title if data else None,
-            "playlist": data.playlist if data else None,
-            "elapsed": data.elapsed if data else None,
-            "remaining": data.remaining if data else None,
-            "duration": data.duration if data else None,
-            "fps": data.fps if data else None,
+        "parsed": None
+        if data is None
+        else {
+            "status": data.status,
+            "is_playing": data.is_playing,
+            "is_paused": data.is_paused,
+            "title": data.title,
+            "playlist": data.playlist,
+            "next_title": data.next_title,
+            "elapsed": data.elapsed,
+            "remaining": data.remaining,
+            "duration": data.duration,
+            "fps": data.fps,
+            "clip_ends_at": data.clip_ends_at.isoformat() if data.clip_ends_at else None,
         },
+        "raw": None if data is None else _scrub(data.raw),
     }

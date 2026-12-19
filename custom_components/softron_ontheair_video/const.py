@@ -2,22 +2,44 @@
 
 from __future__ import annotations
 
-DOMAIN = "softron_ontheair_video"
+from typing import Final
 
-MANUFACTURER = "Softron"
-MODEL = "OnTheAir Video"
+DOMAIN: Final = "softron_ontheair_video"
 
-CONF_USE_HTTPS = "use_https"
-CONF_VERIFY_SSL = "verify_ssl"
-CONF_FPS = "fps"
-CONF_THUMBNAIL = "thumbnail"
+MANUFACTURER: Final = "Softron"
+MODEL: Final = "OnTheAir Video"
 
-DEFAULT_NAME = "OnTheAir Video"
-DEFAULT_PORT = 8081
-DEFAULT_SCAN_INTERVAL = 2
-DEFAULT_FPS = 25.0
-DEFAULT_TIMEOUT = 10
+CONF_USE_HTTPS: Final = "use_https"
+CONF_VERIFY_SSL: Final = "verify_ssl"
+CONF_FPS: Final = "fps"
+CONF_THUMBNAIL: Final = "thumbnail"
+CONF_USE_WEBSOCKET: Final = "use_websocket"
 
-# Only fetch the playlist overview every N updates: it is the heaviest call
-# and its content changes rarely compared to the playback status.
-PLAYLIST_REFRESH_EVERY = 15
+DEFAULT_NAME: Final = "OnTheAir Video"
+DEFAULT_PORT: Final = 8081
+DEFAULT_SCAN_INTERVAL: Final = 2
+DEFAULT_FPS: Final = 25.0
+DEFAULT_TIMEOUT: Final = 10
+
+# While the WebSocket delivers push updates, polling drops back to a slow
+# heartbeat that only confirms the application is still answering.
+HEARTBEAT_INTERVAL: Final = 30
+
+# The playlist overview is the heaviest call and its content changes rarely
+# compared to the playback status, so it is only refreshed every N polls.
+PLAYLIST_REFRESH_EVERY: Final = 15
+
+# Hard safety limits on everything the application sends us. OnTheAir Video
+# runs on a machine we do not control, so no single response may be allowed
+# to exhaust Home Assistant's memory.
+MAX_JSON_BYTES: Final = 2_000_000
+MAX_IMAGE_BYTES: Final = 8_000_000
+MAX_WS_MESSAGE_BYTES: Final = 1_000_000
+MAX_PLAYLISTS: Final = 200
+MAX_STRING_LENGTH: Final = 500
+
+# WebSocket endpoint and the subprotocol the application requires. Softron
+# only sends messages to clients that announce a protocol it knows.
+WS_PATH: Final = "/playback"
+WS_PROTOCOL: Final = "playback_update_v1"
+WS_FAILURE_LIMIT: Final = 3

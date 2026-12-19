@@ -1,0 +1,36 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "on_air": {
+        "default": "mdi:broadcast-off",
+        "state": { "on": "mdi:broadcast" }
+      }
+    },
+    "button": {
+      "skip_to_next_live": { "default": "mdi:skip-next-circle" },
+      "enable_time_markers": { "default": "mdi:clock-check-outline" },
+      "disable_time_markers": { "default": "mdi:clock-remove-outline" }
+    },
+    "camera": {
+      "output_preview": { "default": "mdi:monitor-eye" }
+    },
+    "sensor": {
+      "status": { "default": "mdi:television-play" },
+      "current_clip": { "default": "mdi:filmstrip" },
+      "playlist": { "default": "mdi:playlist-play" },
+      "next_clip": { "default": "mdi:skip-next" },
+      "clip_ends": { "default": "mdi:timer-sand" },
+      "duration": { "default": "mdi:clock-outline" },
+      "next_live": { "default": "mdi:access-point" },
+      "next_live_starts": { "default": "mdi:access-point-check" },
+      "elapsed": { "default": "mdi:timer-outline" },
+      "remaining": { "default": "mdi:timer-sand-complete" },
+      "update_mode": {
+        "default": "mdi:sync",
+        "state": { "push": "mdi:lightning-bolt", "polling": "mdi:sync" }
+      },
+      "address": { "default": "mdi:ip-network" },
+      "fps": { "default": "mdi:filmstrip-box" }
+    }
+  }
+}

@@ -1,6 +1,6 @@
 """Timecode helpers.
 
-OnTheAir Video mixes representations in its REST/WebSocket payloads:
+OnTheAir Video mixes representations in its REST and WebSocket payloads:
 
 * plain seconds as a number          -> ``10.05``
 * seconds as a string                -> ``"10.05"``
@@ -10,7 +10,7 @@ OnTheAir Video mixes representations in its REST/WebSocket payloads:
 * fractional seconds                 -> ``"00:01:02.500"``
 * negative values (countdowns)       -> ``"-00:00:05"``
 
-Home Assistant expects ``media_position`` / ``media_duration`` in whole
+Home Assistant expects ``media_position`` and ``media_duration`` in whole
 seconds, so everything is normalised to float seconds here.
 """
 
@@ -29,6 +29,13 @@ _TC_RE = re.compile(
     r"(?:[.,](?P<fraction>\d{1,6}))?$"
 )
 
+# Anything longer than this is not a timecode; refuse it before the regex so
+# a hostile or broken payload cannot make the parser do pointless work.
+_MAX_INPUT_LENGTH = 32
+
+# Values outside this range are not a sane clip time (about 1000 hours).
+_MAX_SECONDS = 3_600_000.0
+
 
 def parse_timecode(value: Any, fps: float = 25.0) -> float | None:
     """Return ``value`` as seconds, or ``None`` when it cannot be parsed.
@@ -39,18 +46,18 @@ def parse_timecode(value: Any, fps: float = 25.0) -> float | None:
         return None
 
     if isinstance(value, (int, float)):
-        return float(value)
+        return _clamp(float(value))
 
     if not isinstance(value, str):
         return None
 
     text = value.strip()
-    if not text:
+    if not text or len(text) > _MAX_INPUT_LENGTH:
         return None
 
     # Plain "12.5" style values.
     try:
-        return float(text)
+        return _clamp(float(text))
     except ValueError:
         pass
 
@@ -81,12 +88,26 @@ def parse_timecode(value: Any, fps: float = 25.0) -> float | None:
     if groups["sign"] == "-":
         total = -total
 
-    return total
+    return _clamp(total)
+
+
+def _clamp(value: float) -> float | None:
+    """Reject values that cannot be a real clip time."""
+    if value != value or value in (float("inf"), float("-inf")):  # NaN / inf
+        return None
+    if abs(value) > _MAX_SECONDS:
+        return None
+    return value
 
 
 def looks_like_timecode(value: Any) -> bool:
     """Return True when ``value`` is a colon separated timecode string."""
-    return isinstance(value, str) and _TC_RE.match(value.strip()) is not None
+    if not isinstance(value, str):
+        return False
+    text = value.strip()
+    if not text or len(text) > _MAX_INPUT_LENGTH:
+        return False
+    return _TC_RE.match(text) is not None
 
 
 def format_hhmmss(seconds: float | None) -> str | None:

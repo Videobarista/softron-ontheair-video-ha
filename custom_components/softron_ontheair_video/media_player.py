@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-import logging
+from datetime import datetime
+import hashlib
 from typing import Any
 
 from homeassistant.components.media_player import (
@@ -11,33 +12,29 @@ from homeassistant.components.media_player import (
     MediaPlayerState,
     MediaType,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .api import OnTheAirVideoError
-from .const import CONF_THUMBNAIL, DOMAIN, MANUFACTURER, MODEL
+from . import OnTheAirVideoConfigEntry
+from .const import CONF_THUMBNAIL
 from .coordinator import OnTheAirVideoCoordinator
+from .entity import OnTheAirVideoEntity
 
-_LOGGER = logging.getLogger(__name__)
+PARALLEL_UPDATES = 1
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant,
+    entry: OnTheAirVideoConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the media player."""
-    coordinator: OnTheAirVideoCoordinator = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([OnTheAirVideoMediaPlayer(coordinator, entry)])
+    async_add_entities([OnTheAirVideoMediaPlayer(entry.runtime_data)])
 
 
-class OnTheAirVideoMediaPlayer(
-    CoordinatorEntity[OnTheAirVideoCoordinator], MediaPlayerEntity
-):
-    """Represents the playout channel."""
+class OnTheAirVideoMediaPlayer(OnTheAirVideoEntity, MediaPlayerEntity):
+    """The playout channel as a media player."""
 
-    _attr_has_entity_name = True
     _attr_name = None
     _attr_media_content_type = MediaType.VIDEO
     _attr_supported_features = (
@@ -48,35 +45,27 @@ class OnTheAirVideoMediaPlayer(
         | MediaPlayerEntityFeature.PREVIOUS_TRACK
     )
 
-    def __init__(
-        self, coordinator: OnTheAirVideoCoordinator, entry: ConfigEntry
-    ) -> None:
+    def __init__(self, coordinator: OnTheAirVideoCoordinator) -> None:
         """Initialise the entity."""
-        super().__init__(coordinator)
-        self._entry = entry
-        self._attr_unique_id = f"{entry.entry_id}_media_player"
-        self._thumbnails_enabled = entry.options.get(CONF_THUMBNAIL, True)
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            name=entry.title,
-            manufacturer=MANUFACTURER,
-            model=MODEL,
-            configuration_url=coordinator.client.base_url,
-        )
+        super().__init__(coordinator, "media_player")
+        self._thumbnails = coordinator.config_entry.options.get(CONF_THUMBNAIL, True)
 
     @property
     def available(self) -> bool:
-        """Stay available so the entity can report 'off' when unreachable."""
+        """Stay available so the player can show "off" when unreachable."""
         return True
+
+    @property
+    def _online(self) -> bool:
+        """Return True when the last poll reached the application."""
+        return self.coordinator.last_update_success and self.coordinator.data is not None
 
     @property
     def state(self) -> MediaPlayerState:
         """Return the playback state."""
-        if not self.coordinator.last_update_success:
+        if not self._online:
             return MediaPlayerState.OFF
         data = self.coordinator.data
-        if data is None:
-            return MediaPlayerState.OFF
         if data.is_paused:
             return MediaPlayerState.PAUSED
         if data.is_playing:
@@ -85,96 +74,81 @@ class OnTheAirVideoMediaPlayer(
 
     @property
     def media_title(self) -> str | None:
-        """Return the currently playing clip."""
-        data = self.coordinator.data
-        return data.title if data else None
+        """Return the clip that is on air."""
+        return self.coordinator.data.title if self._online else None
 
     @property
     def media_playlist(self) -> str | None:
         """Return the playlist the clip belongs to."""
-        data = self.coordinator.data
-        return data.playlist if data else None
+        return self.coordinator.data.playlist if self._online else None
 
     @property
     def media_duration(self) -> int | None:
         """Return the clip duration in seconds."""
-        data = self.coordinator.data
-        if data is None or data.duration is None:
+        if not self._online or self.coordinator.data.duration is None:
             return None
-        return int(round(abs(data.duration)))
+        return round(self.coordinator.data.duration)
 
     @property
     def media_position(self) -> int | None:
-        """Return the playback position in seconds."""
-        data = self.coordinator.data
-        if data is None or data.elapsed is None:
+        """Return the anchored playback position in seconds."""
+        if not self._online or self.coordinator.data.position is None:
             return None
-        return int(round(max(data.elapsed, 0.0)))
+        return round(self.coordinator.data.position)
 
     @property
-    def media_position_updated_at(self):
-        """Return when the position was last updated."""
-        data = self.coordinator.data
-        return data.position_updated_at if data else None
+    def media_position_updated_at(self) -> datetime | None:
+        """Return when the position anchor was set."""
+        return self.coordinator.data.position_updated_at if self._online else None
 
     @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Return timecode friendly extras."""
+    def media_image_hash(self) -> str | None:
+        """Change the artwork whenever the clip changes, a seek or a pause."""
+        if not self._thumbnails or not self._online:
+            return None
         data = self.coordinator.data
-        if data is None:
-            return {}
+        key = f"{data.title}|{data.position_updated_at}"
+        return hashlib.sha256(key.encode()).hexdigest()[:16]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return values that only change per clip (recorder friendly)."""
+        if not self._online:
+            return None
+        data = self.coordinator.data
         return {
             "playback_status": data.status,
-            "elapsed_timecode": data.elapsed_timecode,
-            "remaining_timecode": data.remaining_timecode,
             "duration_timecode": data.duration_timecode,
-            "remaining_seconds": (
-                None if data.remaining is None else round(abs(data.remaining), 2)
-            ),
-            "playlist": data.playlist,
+            "clip_ends_at": data.clip_ends_at.isoformat() if data.clip_ends_at else None,
             "next_clip": data.next_title,
             "next_live": data.next_live,
-            "fps": data.fps,
         }
 
     async def async_get_media_image(self) -> tuple[bytes | None, str | None]:
         """Return a snapshot of the video output."""
-        if not self._thumbnails_enabled:
+        if not self._thumbnails or not self._online:
             return None, None
-        try:
-            result = await self.coordinator.client.async_get_thumbnail()
-        except OnTheAirVideoError as err:
-            _LOGGER.debug("Thumbnail unavailable: %s", err)
-            return None, None
+        result = await self.coordinator.client.async_get_thumbnail()
         if result is None:
             return None, None
         return result
 
-    async def _async_send(self, coro) -> None:
-        """Run a command and log failures instead of raising a traceback."""
-        try:
-            await coro
-        except OnTheAirVideoError as err:
-            _LOGGER.debug("Command refused by OnTheAir Video: %s", err)
-            return
-        await self.coordinator.async_request_refresh()
-
     async def async_media_play(self) -> None:
         """Start playback."""
-        await self._async_send(self.coordinator.client.async_play())
+        await self._async_command(self.coordinator.client.async_play())
 
     async def async_media_pause(self) -> None:
         """Pause playback."""
-        await self._async_send(self.coordinator.client.async_pause())
+        await self._async_command(self.coordinator.client.async_pause())
 
     async def async_media_stop(self) -> None:
         """Stop playback."""
-        await self._async_send(self.coordinator.client.async_stop())
+        await self._async_command(self.coordinator.client.async_stop())
 
     async def async_media_next_track(self) -> None:
         """Skip to the next clip."""
-        await self._async_send(self.coordinator.client.async_skip_next())
+        await self._async_command(self.coordinator.client.async_skip_next())
 
     async def async_media_previous_track(self) -> None:
         """Skip to the previous clip."""
-        await self._async_send(self.coordinator.client.async_skip_previous())
+        await self._async_command(self.coordinator.client.async_skip_previous())

@@ -1,27 +1,84 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "Softron OnTheAir Video",
-        "description": "Enter the address of the Mac running OnTheAir Video. The REST API uses port 8081 for instance 1, 8082 for instance 2, and so on.",
+        "description": "Enter the address of the Mac running OnTheAir Video. Remote Control must be enabled in OnTheAir Video under Settings > General > HTTP Server.",
         "data": {
           "host": "Host",
           "port": "Port",
           "name": "Name",
-          "username": "Username (optional)",
-          "password": "Password (optional)",
+          "username": "Username",
+          "password": "Password",
           "use_https": "Use HTTPS",
           "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "host": "IP address or host name of the Mac running OnTheAir Video.",
+          "port": "8081 for OnTheAir Video 1, 8082 for instance 2, and so on.",
+          "name": "Name of the device in Home Assistant.",
+          "username": "Only needed when authentication is enabled in OnTheAir Video.",
+          "password": "Only needed when authentication is enabled in OnTheAir Video.",
+          "use_https": "Only when a TLS certificate is installed in OnTheAir Video.",
+          "verify_ssl": "Turn off for a self-signed certificate."
+        }
+      },
+      "zeroconf_confirm": {
+        "title": "OnTheAir Video found",
+        "description": "Add {name} at {host}:{port}? Fill in a username and password only when authentication is enabled in OnTheAir Video.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        },
+        "data_description": {
+          "username": "Leave empty when authentication is off.",
+          "password": "Leave empty when authentication is off."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Log in to OnTheAir Video again",
+        "description": "OnTheAir Video refused the credentials for {name}. Enter the current username and password.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        },
+        "data_description": {
+          "username": "As set in OnTheAir Video under Settings > General > HTTP Server.",
+          "password": "As set in OnTheAir Video under Settings > General > HTTP Server."
+        }
+      },
+      "reconfigure": {
+        "title": "Change connection",
+        "description": "Change the address or security settings of this OnTheAir Video instance.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "use_https": "Use HTTPS",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "host": "IP address or host name of the Mac running OnTheAir Video.",
+          "port": "8081 for OnTheAir Video 1, 8082 for instance 2, and so on.",
+          "use_https": "Only when a TLS certificate is installed in OnTheAir Video.",
+          "verify_ssl": "Turn off for a self-signed certificate."
         }
       }
     },
     "error": {
-      "cannot_connect": "Cannot reach OnTheAir Video. Check the IP address, the port and that Remote Control is enabled in Settings > HTTP Server.",
-      "invalid_auth": "OnTheAir Video refused the credentials.",
-      "unknown": "Unexpected response from OnTheAir Video."
+      "cannot_connect": "Cannot reach OnTheAir Video. Check the address and port, and that Remote Control is enabled in Settings > General > HTTP Server.",
+      "invalid_auth": "OnTheAir Video refused the username or password.",
+      "invalid_host": "This is not a valid host name or IP address.",
+      "not_local": "This address is not on a local network. For security, this integration only connects to OnTheAir Video on your own network.",
+      "already_configured": "Another entry already uses this address and port.",
+      "unknown": "Unexpected response. Is this really OnTheAir Video (not OnTheAir Video Express, which has no REST API)?"
     },
     "abort": {
-      "already_configured": "This OnTheAir Video instance is already configured."
+      "already_configured": "This OnTheAir Video instance is already configured.",
+      "not_ontheair": "The discovered device is not OnTheAir Video.",
+      "not_ipv4_address": "Only IPv4 discoveries are used.",
+      "reauth_successful": "Re-authentication was successful.",
+      "reconfigure_successful": "The connection was updated."
     }
   },
   "options": {
@@ -30,23 +87,102 @@
         "title": "Options",
         "data": {
           "scan_interval": "Polling interval (seconds)",
-          "fps": "Fallback frame rate for timecode conversion",
-          "thumbnail": "Show video output thumbnail"
+          "use_websocket": "Use push updates",
+          "fps": "Fallback frame rate",
+          "thumbnail": "Output preview"
+        },
+        "data_description": {
+          "scan_interval": "How often the status is polled when push updates are not available.",
+          "use_websocket": "Receive changes instantly over a WebSocket. Polling remains as a fallback.",
+          "fps": "Used to convert timecode with frames when OnTheAir Video does not report its frame rate.",
+          "thumbnail": "Show the video output as artwork and as a camera entity."
         }
       }
     }
   },
   "entity": {
+    "binary_sensor": {
+      "on_air": {
+        "name": "On air"
+      }
+    },
+    "button": {
+      "skip_to_next_live": {
+        "name": "Skip to next live"
+      },
+      "enable_time_markers": {
+        "name": "Enable time markers"
+      },
+      "disable_time_markers": {
+        "name": "Disable time markers"
+      }
+    },
+    "camera": {
+      "output_preview": {
+        "name": "Output preview"
+      }
+    },
     "sensor": {
-      "status": { "name": "Playback status" },
-      "current_clip": { "name": "Current clip" },
-      "playlist": { "name": "Playlist" },
-      "next_clip": { "name": "Next clip" },
-      "elapsed": { "name": "Elapsed" },
-      "remaining": { "name": "Remaining" },
-      "duration": { "name": "Clip duration" },
-      "next_live": { "name": "Next live" },
-      "fps": { "name": "Frame rate" }
+      "status": {
+        "name": "Playback status"
+      },
+      "current_clip": {
+        "name": "Current clip"
+      },
+      "playlist": {
+        "name": "Playlist"
+      },
+      "next_clip": {
+        "name": "Next clip"
+      },
+      "clip_ends": {
+        "name": "Clip ends"
+      },
+      "duration": {
+        "name": "Clip duration"
+      },
+      "next_live": {
+        "name": "Next live"
+      },
+      "next_live_starts": {
+        "name": "Next live starts"
+      },
+      "elapsed": {
+        "name": "Elapsed"
+      },
+      "remaining": {
+        "name": "Remaining"
+      },
+      "update_mode": {
+        "name": "Update mode",
+        "state": {
+          "push": "Push",
+          "polling": "Polling"
+        }
+      },
+      "address": {
+        "name": "Address"
+      },
+      "fps": {
+        "name": "Frame rate"
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_auth": {
+      "message": "OnTheAir Video refused the credentials."
+    },
+    "cannot_connect": {
+      "message": "OnTheAir Video is not reachable: {error}"
+    },
+    "unexpected_response": {
+      "message": "Unexpected response from OnTheAir Video: {error}"
+    },
+    "command_unreachable": {
+      "message": "OnTheAir Video is not reachable. Is the application running?"
+    },
+    "command_refused": {
+      "message": "OnTheAir Video refused this command."
     }
   }
 }

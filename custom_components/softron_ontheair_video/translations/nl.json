@@ -1,27 +1,84 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "Softron OnTheAir Video",
-        "description": "Vul het adres in van de Mac waarop OnTheAir Video draait. De REST API gebruikt poort 8081 voor instantie 1, 8082 voor instantie 2, enzovoort.",
+        "description": "Vul het adres in van de Mac waarop OnTheAir Video draait. Remote Control moet aanstaan in OnTheAir Video onder Settings > General > HTTP Server.",
         "data": {
           "host": "Host",
           "port": "Poort",
           "name": "Naam",
-          "username": "Gebruikersnaam (optioneel)",
-          "password": "Wachtwoord (optioneel)",
+          "username": "Gebruikersnaam",
+          "password": "Wachtwoord",
           "use_https": "HTTPS gebruiken",
           "verify_ssl": "SSL-certificaat controleren"
+        },
+        "data_description": {
+          "host": "IP-adres of hostnaam van de Mac met OnTheAir Video.",
+          "port": "8081 voor OnTheAir Video 1, 8082 voor instantie 2, enzovoort.",
+          "name": "Naam van het apparaat in Home Assistant.",
+          "username": "Alleen nodig als authenticatie aanstaat in OnTheAir Video.",
+          "password": "Alleen nodig als authenticatie aanstaat in OnTheAir Video.",
+          "use_https": "Alleen als er een TLS-certificaat in OnTheAir Video staat.",
+          "verify_ssl": "Uitzetten bij een zelfondertekend certificaat."
+        }
+      },
+      "zeroconf_confirm": {
+        "title": "OnTheAir Video gevonden",
+        "description": "{name} op {host}:{port} toevoegen? Vul alleen een gebruikersnaam en wachtwoord in als authenticatie aanstaat in OnTheAir Video.",
+        "data": {
+          "username": "Gebruikersnaam",
+          "password": "Wachtwoord"
+        },
+        "data_description": {
+          "username": "Leeg laten als authenticatie uitstaat.",
+          "password": "Leeg laten als authenticatie uitstaat."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Opnieuw inloggen bij OnTheAir Video",
+        "description": "OnTheAir Video weigert de inloggegevens voor {name}. Vul de huidige gebruikersnaam en het wachtwoord in.",
+        "data": {
+          "username": "Gebruikersnaam",
+          "password": "Wachtwoord"
+        },
+        "data_description": {
+          "username": "Zoals ingesteld in OnTheAir Video onder Settings > General > HTTP Server.",
+          "password": "Zoals ingesteld in OnTheAir Video onder Settings > General > HTTP Server."
+        }
+      },
+      "reconfigure": {
+        "title": "Verbinding wijzigen",
+        "description": "Wijzig het adres of de beveiligingsinstellingen van deze OnTheAir Video-instantie.",
+        "data": {
+          "host": "Host",
+          "port": "Poort",
+          "use_https": "HTTPS gebruiken",
+          "verify_ssl": "SSL-certificaat controleren"
+        },
+        "data_description": {
+          "host": "IP-adres of hostnaam van de Mac met OnTheAir Video.",
+          "port": "8081 voor OnTheAir Video 1, 8082 voor instantie 2, enzovoort.",
+          "use_https": "Alleen als er een TLS-certificaat in OnTheAir Video staat.",
+          "verify_ssl": "Uitzetten bij een zelfondertekend certificaat."
         }
       }
     },
     "error": {
-      "cannot_connect": "Geen verbinding met OnTheAir Video. Controleer IP-adres, poort en of Remote Control aanstaat bij Settings > HTTP Server.",
-      "invalid_auth": "OnTheAir Video weigert deze inloggegevens.",
-      "unknown": "Onverwacht antwoord van OnTheAir Video."
+      "cannot_connect": "Geen verbinding met OnTheAir Video. Controleer adres en poort, en of Remote Control aanstaat onder Settings > General > HTTP Server.",
+      "invalid_auth": "OnTheAir Video weigert de gebruikersnaam of het wachtwoord.",
+      "invalid_host": "Dit is geen geldige hostnaam of IP-adres.",
+      "not_local": "Dit adres ligt niet op een lokaal netwerk. Voor de veiligheid verbindt deze integratie alleen met OnTheAir Video op je eigen netwerk.",
+      "already_configured": "Een andere vermelding gebruikt dit adres en deze poort al.",
+      "unknown": "Onverwacht antwoord. Is dit echt OnTheAir Video (niet OnTheAir Video Express, die heeft geen REST API)?"
     },
     "abort": {
-      "already_configured": "Deze OnTheAir Video-instantie is al toegevoegd."
+      "already_configured": "Deze OnTheAir Video-instantie is al toegevoegd.",
+      "not_ontheair": "Het gevonden apparaat is geen OnTheAir Video.",
+      "not_ipv4_address": "Alleen IPv4-detecties worden gebruikt.",
+      "reauth_successful": "Opnieuw inloggen is gelukt.",
+      "reconfigure_successful": "De verbinding is bijgewerkt."
     }
   },
   "options": {
@@ -30,23 +87,102 @@
         "title": "Opties",
         "data": {
           "scan_interval": "Pollinterval (seconden)",
-          "fps": "Terugvalframerate voor timecode-omrekening",
-          "thumbnail": "Thumbnail van de video-uitgang tonen"
+          "use_websocket": "Pushupdates gebruiken",
+          "fps": "Terugvalframerate",
+          "thumbnail": "Output preview"
+        },
+        "data_description": {
+          "scan_interval": "Hoe vaak de status wordt opgevraagd als pushupdates niet beschikbaar zijn.",
+          "use_websocket": "Wijzigingen direct ontvangen via een WebSocket. Polling blijft als vangnet.",
+          "fps": "Voor het omrekenen van timecode met frames als OnTheAir Video zijn framerate niet meldt.",
+          "thumbnail": "De video-uitgang tonen als artwork en als camera-entity."
         }
       }
     }
   },
   "entity": {
+    "binary_sensor": {
+      "on_air": {
+        "name": "On air"
+      }
+    },
+    "button": {
+      "skip_to_next_live": {
+        "name": "Naar volgende live"
+      },
+      "enable_time_markers": {
+        "name": "Tijdmarkeringen aan"
+      },
+      "disable_time_markers": {
+        "name": "Tijdmarkeringen uit"
+      }
+    },
+    "camera": {
+      "output_preview": {
+        "name": "Output preview"
+      }
+    },
     "sensor": {
-      "status": { "name": "Afspeelstatus" },
-      "current_clip": { "name": "Huidige clip" },
-      "playlist": { "name": "Playlist" },
-      "next_clip": { "name": "Volgende clip" },
-      "elapsed": { "name": "Verstreken" },
-      "remaining": { "name": "Resterend" },
-      "duration": { "name": "Clipduur" },
-      "next_live": { "name": "Volgende live" },
-      "fps": { "name": "Framerate" }
+      "status": {
+        "name": "Afspeelstatus"
+      },
+      "current_clip": {
+        "name": "Huidige clip"
+      },
+      "playlist": {
+        "name": "Playlist"
+      },
+      "next_clip": {
+        "name": "Volgende clip"
+      },
+      "clip_ends": {
+        "name": "Clip eindigt"
+      },
+      "duration": {
+        "name": "Clipduur"
+      },
+      "next_live": {
+        "name": "Volgende live"
+      },
+      "next_live_starts": {
+        "name": "Volgende live begint"
+      },
+      "elapsed": {
+        "name": "Verstreken"
+      },
+      "remaining": {
+        "name": "Resterend"
+      },
+      "update_mode": {
+        "name": "Updatemodus",
+        "state": {
+          "push": "Push",
+          "polling": "Polling"
+        }
+      },
+      "address": {
+        "name": "Adres"
+      },
+      "fps": {
+        "name": "Framerate"
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_auth": {
+      "message": "OnTheAir Video weigert de inloggegevens."
+    },
+    "cannot_connect": {
+      "message": "OnTheAir Video is niet bereikbaar: {error}"
+    },
+    "unexpected_response": {
+      "message": "Onverwacht antwoord van OnTheAir Video: {error}"
+    },
+    "command_unreachable": {
+      "message": "OnTheAir Video is niet bereikbaar. Draait de applicatie?"
+    },
+    "command_refused": {
+      "message": "OnTheAir Video weigert dit commando."
     }
   }
 }
