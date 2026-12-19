@@ -116,12 +116,16 @@ class OnTheAirVideoMediaPlayer(OnTheAirVideoEntity, MediaPlayerEntity):
         if not self._online:
             return None
         data = self.coordinator.data
+        info = data.playlist_info
         return {
             "playback_status": data.status,
             "duration_timecode": data.duration_timecode,
             "clip_ends_at": data.clip_ends_at.isoformat() if data.clip_ends_at else None,
             "next_clip": data.next_title,
             "next_live": data.next_live,
+            "loop": info.loop if info else None,
+            "chain": info.chain if info else None,
+            "cue_mode": info.cue if info else None,
         }
 
     async def async_get_media_image(self) -> tuple[bytes | None, str | None]:
@@ -134,11 +138,24 @@ class OnTheAirVideoMediaPlayer(OnTheAirVideoEntity, MediaPlayerEntity):
         return result
 
     async def async_media_play(self) -> None:
-        """Start playback."""
-        await self._async_command(self.coordinator.client.async_play())
+        """Resume a paused clip, otherwise start the front playlist.
+
+        OnTheAir Video's "play" always starts a playlist from the top, so a
+        paused clip must be resumed instead or it would start over.
+        """
+        data = self.coordinator.data
+        if data is not None and data.is_paused:
+            await self._async_command(self.coordinator.client.async_resume())
+        elif data is not None and data.is_playing:
+            return  # Already playing: "play" would restart the playlist.
+        else:
+            await self._async_command(self.coordinator.client.async_play())
 
     async def async_media_pause(self) -> None:
-        """Pause playback."""
+        """Pause playback (OnTheAir Video's pause toggles, so only when playing)."""
+        data = self.coordinator.data
+        if data is None or not data.is_playing:
+            return
         await self._async_command(self.coordinator.client.async_pause())
 
     async def async_media_stop(self) -> None:

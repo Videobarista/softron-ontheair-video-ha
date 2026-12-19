@@ -46,14 +46,22 @@ USER_INPUT = {
 }
 
 
-def _zeroconf(host: str = "192.168.1.60", name: str = "OnTheAir Video") -> ZeroconfServiceInfo:
+def _zeroconf(host: str = "192.168.1.60", name: str = "OTAV") -> ZeroconfServiceInfo:
+    """Return an announcement shaped like OnTheAir Video's own.
+
+    It announces its "Server Name" under its own service type, with an IPv6
+    link-local address next to the IPv4 one.
+    """
+    addresses = [ip_address("fe80::182e:1:2:3"), ip_address(host)]
+    if ip_address(host).version == 6:
+        addresses = [ip_address(host)]
     return ZeroconfServiceInfo(
-        ip_address=ip_address(host),
-        ip_addresses=[ip_address(host)],
-        hostname="playout-mac.local.",
-        name=f"{name}._http._tcp.local.",
+        ip_address=addresses[0],
+        ip_addresses=addresses,
+        hostname="0a1b2c3d-0000-4000-8000-000000000000.local.",
+        name=f"{name}._ontheairvideo_http._tcp.local.",
         port=PORT,
-        type="_http._tcp.local.",
+        type="_ontheairvideo_http._tcp.local.",
         properties={},
     )
 
@@ -164,7 +172,8 @@ async def test_zeroconf_flow_success(
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "OnTheAir Video"
+    assert result["title"] == "OTAV"
+    # The IPv4 address is used even though IPv6 link-local is announced first.
     assert result["data"][CONF_HOST] == "192.168.1.60"
     assert CONF_USERNAME not in result["data"]
 
@@ -199,7 +208,7 @@ async def test_zeroconf_not_ontheair(hass: HomeAssistant, mock_client: MagicMock
 
 
 async def test_zeroconf_ignores_ipv6(hass: HomeAssistant, mock_client: MagicMock) -> None:
-    """IPv6 announcements of the same Mac are ignored."""
+    """An announcement with only an IPv6 link-local address is ignored."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf(host="fe80::1")
     )

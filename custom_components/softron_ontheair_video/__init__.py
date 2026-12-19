@@ -15,6 +15,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import OnTheAirVideoClient, async_is_local_host
@@ -26,6 +27,7 @@ from .const import (
     DEFAULT_FPS,
     DEFAULT_PORT,
     DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
 )
 from .coordinator import OnTheAirVideoCoordinator
 from .websocket import OnTheAirVideoWebSocket
@@ -38,7 +40,14 @@ PLATFORMS: list[Platform] = [
     Platform.CAMERA,
     Platform.MEDIA_PLAYER,
     Platform.SENSOR,
+    Platform.SWITCH,
 ]
+
+# Entities of earlier versions that were replaced (unique id suffix, domain).
+_RETIRED_ENTITIES = (
+    ("enable_time_markers", "button"),  # replaced by the Time markers switch
+    ("disable_time_markers", "button"),
+)
 
 type OnTheAirVideoConfigEntry = ConfigEntry[OnTheAirVideoCoordinator]
 
@@ -84,13 +93,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: OnTheAirVideoConfigEntry
         raise coordinator.last_exception
 
     entry.runtime_data = coordinator
+    _remove_retired_entities(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # The device exists now; give it the version and model from /info.
+    coordinator.apply_device_info()
 
     if options.get(CONF_USE_WEBSOCKET, True):
         listener = OnTheAirVideoWebSocket(hass, coordinator)
         entry.async_create_background_task(hass, listener.run(), name=f"OnTheAir Video push {host}")
 
     return True
+
+
+def _remove_retired_entities(hass: HomeAssistant, entry: OnTheAirVideoConfigEntry) -> None:
+    """Remove entities that an earlier version created and this one replaced."""
+    registry = er.async_get(hass)
+    for suffix, domain in _RETIRED_ENTITIES:
+        entity_id = registry.async_get_entity_id(domain, DOMAIN, f"{entry.entry_id}_{suffix}")
+        if entity_id is not None:
+            registry.async_remove(entity_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: OnTheAirVideoConfigEntry) -> bool:

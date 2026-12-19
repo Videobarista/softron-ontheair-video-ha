@@ -3,34 +3,103 @@
     "binary_sensor": {
       "on_air": {
         "default": "mdi:broadcast-off",
-        "state": { "on": "mdi:broadcast" }
+        "state": {
+          "on": "mdi:broadcast"
+        }
+      },
+      "loop": {
+        "default": "mdi:repeat-off",
+        "state": {
+          "on": "mdi:repeat"
+        }
+      },
+      "chain": {
+        "default": "mdi:link-variant-off",
+        "state": {
+          "on": "mdi:link-variant"
+        }
+      },
+      "cue_mode": {
+        "default": "mdi:play-pause"
+      },
+      "shuffle": {
+        "default": "mdi:shuffle-disabled",
+        "state": {
+          "on": "mdi:shuffle-variant"
+        }
       }
     },
     "button": {
-      "skip_to_next_live": { "default": "mdi:skip-next-circle" },
-      "enable_time_markers": { "default": "mdi:clock-check-outline" },
-      "disable_time_markers": { "default": "mdi:clock-remove-outline" }
+      "cue_trigger": {
+        "default": "mdi:keyboard-space"
+      },
+      "skip_to_next_live": {
+        "default": "mdi:skip-next-circle"
+      }
     },
     "camera": {
-      "output_preview": { "default": "mdi:monitor-eye" }
+      "output_preview": {
+        "default": "mdi:monitor-eye"
+      }
     },
     "sensor": {
-      "status": { "default": "mdi:television-play" },
-      "current_clip": { "default": "mdi:filmstrip" },
-      "playlist": { "default": "mdi:playlist-play" },
-      "next_clip": { "default": "mdi:skip-next" },
-      "clip_ends": { "default": "mdi:timer-sand" },
-      "duration": { "default": "mdi:clock-outline" },
-      "next_live": { "default": "mdi:access-point" },
-      "next_live_starts": { "default": "mdi:access-point-check" },
-      "elapsed": { "default": "mdi:timer-outline" },
-      "remaining": { "default": "mdi:timer-sand-complete" },
+      "status": {
+        "default": "mdi:television-play"
+      },
+      "current_clip": {
+        "default": "mdi:filmstrip"
+      },
+      "playlist": {
+        "default": "mdi:playlist-play"
+      },
+      "next_clip": {
+        "default": "mdi:skip-next"
+      },
+      "clip_ends": {
+        "default": "mdi:timer-sand"
+      },
+      "duration": {
+        "default": "mdi:clock-outline"
+      },
+      "next_live": {
+        "default": "mdi:access-point"
+      },
+      "next_live_starts": {
+        "default": "mdi:access-point-check"
+      },
+      "elapsed": {
+        "default": "mdi:timer-outline"
+      },
+      "remaining": {
+        "default": "mdi:timer-sand-complete"
+      },
       "update_mode": {
         "default": "mdi:sync",
-        "state": { "push": "mdi:lightning-bolt", "polling": "mdi:sync" }
+        "state": {
+          "push": "mdi:lightning-bolt",
+          "polling": "mdi:sync"
+        }
       },
-      "address": { "default": "mdi:ip-network" },
-      "fps": { "default": "mdi:filmstrip-box" }
+      "address": {
+        "default": "mdi:ip-network"
+      },
+      "fps": {
+        "default": "mdi:filmstrip-box"
+      },
+      "playlist_ends": {
+        "default": "mdi:playlist-check"
+      },
+      "timecode": {
+        "default": "mdi:clock-digital"
+      }
+    },
+    "switch": {
+      "time_markers": {
+        "default": "mdi:clock-remove-outline",
+        "state": {
+          "on": "mdi:clock-check-outline"
+        }
+      }
     }
   }
 }

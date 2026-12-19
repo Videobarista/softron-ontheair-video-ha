@@ -25,24 +25,17 @@ class OnTheAirVideoButtonDescription(ButtonEntityDescription):
 
 
 BUTTONS: tuple[OnTheAirVideoButtonDescription, ...] = (
+    # The space bar on the playout Mac: in cue mode it starts the cued clip.
+    OnTheAirVideoButtonDescription(
+        key="cue_trigger",
+        translation_key="cue_trigger",
+        press_fn=lambda client: client.async_cue_trigger(),
+    ),
+    # Leave a live item, but do nothing when no live item is playing.
     OnTheAirVideoButtonDescription(
         key="skip_to_next_live",
         translation_key="skip_to_next_live",
         press_fn=lambda client: client.async_skip_next(live_only=True),
-    ),
-    # Time markers (clocked items) can be switched on all playlists at once
-    # since OnTheAir Video 4.5.7; off by default for older versions.
-    OnTheAirVideoButtonDescription(
-        key="enable_time_markers",
-        translation_key="enable_time_markers",
-        entity_registry_enabled_default=False,
-        press_fn=lambda client: client.async_set_clocked_items(True),
-    ),
-    OnTheAirVideoButtonDescription(
-        key="disable_time_markers",
-        translation_key="disable_time_markers",
-        entity_registry_enabled_default=False,
-        press_fn=lambda client: client.async_set_clocked_items(False),
     ),
 )
 

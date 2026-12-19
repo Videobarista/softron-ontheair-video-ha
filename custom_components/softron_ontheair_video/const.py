@@ -25,18 +25,24 @@ DEFAULT_TIMEOUT: Final = 10
 # heartbeat that only confirms the application is still answering.
 HEARTBEAT_INTERVAL: Final = 30
 
-# The playlist overview is the heaviest call and its content changes rarely
-# compared to the playback status, so it is only refreshed every N polls.
-PLAYLIST_REFRESH_EVERY: Final = 15
+# Playlist properties (loop, chain, cue, ...) change rarely; they are
+# refreshed every N polls, and at once when the playlist on air changes.
+PLAYLIST_REFRESH_EVERY: Final = 5
 
 # Hard safety limits on everything the application sends us. OnTheAir Video
 # runs on a machine we do not control, so no single response may be allowed
 # to exhaust Home Assistant's memory.
 MAX_JSON_BYTES: Final = 2_000_000
+# A playlist's item list is the one large response (rich clip records); it is
+# only fetched when the clip on air changes.
+MAX_ITEMS_JSON_BYTES: Final = 8_000_000
+MAX_PLAYLIST_ITEMS: Final = 5_000
 MAX_IMAGE_BYTES: Final = 8_000_000
 MAX_WS_MESSAGE_BYTES: Final = 1_000_000
-MAX_PLAYLISTS: Final = 200
 MAX_STRING_LENGTH: Final = 500
+# How many playlist indexes are checked to find the front playlist while
+# nothing plays (OnTheAir Video has no "list all playlists" call).
+MAX_PLAYLIST_SCAN: Final = 10
 
 # WebSocket endpoint and the subprotocol the application requires. Softron
 # only sends messages to clients that announce a protocol it knows.

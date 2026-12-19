@@ -140,3 +140,50 @@ async def test_reconnects_after_a_drop(hass: HomeAssistant) -> None:
             await server.close()
 
     assert len(connections) >= 2
+
+
+async def test_websocket_logs_in_and_sends_the_token(hass: HomeAssistant) -> None:
+    """With authentication on, a refused handshake leads to a login and a retry."""
+    seen: list[str | None] = []
+    connected = asyncio.Event()
+
+    async def authorize(_: web.Request) -> web.Response:
+        return web.json_response({"token": "WS-T", "level": 3})
+
+    async def playback(request: web.Request) -> web.StreamResponse:
+        seen.append(request.query.get("token"))
+        if request.query.get("token") != "WS-T":
+            return web.Response(status=403)
+        ws = web.WebSocketResponse(protocols=(WS_PROTOCOL,))
+        await ws.prepare(request)
+        await ws.send_json({"playback_status": "Playing"})
+        connected.set()
+        await asyncio.sleep(0.2)
+        await ws.close()
+        return ws
+
+    app = web.Application()
+    app.router.add_put("/authorize", authorize)
+    app.router.add_get("/playback", playback)
+    server = await _start(app)
+    coordinator = MagicMock()
+    coordinator.client = OnTheAirVideoClient(
+        async_get_clientsession(hass), "127.0.0.1", server.port, username="op", password="pw"
+    )
+    listener = OnTheAirVideoWebSocket(hass, coordinator)
+
+    with patch("custom_components.softron_ontheair_video.websocket._BACKOFF", (0,)):
+        task = asyncio.create_task(listener.run())
+        try:
+            await asyncio.wait_for(connected.wait(), 5)
+            for _ in range(50):
+                if coordinator.handle_push.called:
+                    break
+                await asyncio.sleep(0.02)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            await server.close()
+
+    assert seen[:2] == [None, "WS-T"]
+    coordinator.handle_push.assert_called_with({"playback_status": "Playing"})

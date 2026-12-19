@@ -9,7 +9,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .api import OnTheAirVideoConnectionError, OnTheAirVideoError
+from .api import OnTheAirVideoConnectionError, OnTheAirVideoError, OnTheAirVideoPermissionError
 from .const import DOMAIN, MANUFACTURER, MODEL
 from .coordinator import OnTheAirVideoCoordinator
 
@@ -31,7 +31,6 @@ class OnTheAirVideoEntity(CoordinatorEntity[OnTheAirVideoCoordinator]):
             name=entry.title,
             manufacturer=MANUFACTURER,
             model=MODEL,
-            sw_version=coordinator.data.version if coordinator.data else None,
             configuration_url=coordinator.client.base_url,
         )
 
@@ -41,12 +40,18 @@ class OnTheAirVideoEntity(CoordinatorEntity[OnTheAirVideoCoordinator]):
         No traceback ends up in the Home Assistant log: the user gets a short
         message in the frontend, the details go to the debug log.
         """
+        self.coordinator.note_command()
         try:
             await command
         except OnTheAirVideoConnectionError as err:
             _LOGGER.debug("Command failed, application unreachable: %s", err)
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="command_unreachable"
+            ) from err
+        except OnTheAirVideoPermissionError as err:
+            _LOGGER.debug("Command not allowed for this user: %s", err)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="permission"
             ) from err
         except OnTheAirVideoError as err:
             _LOGGER.debug("Command refused by OnTheAir Video: %s", err)

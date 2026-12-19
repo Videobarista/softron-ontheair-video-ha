@@ -1,35 +1,43 @@
 """Data coordinator for Softron OnTheAir Video.
 
-State arrives from two directions:
+Sources
+-------
+* ``GET /playback/playing`` (polled): a full snapshot of the playing playlist.
+  It replaces everything polled before, so fields that disappear (OnTheAir
+  Video only sends clip fields while a playlist plays) really disappear.
+* WebSocket ``playback_timing_changed`` messages (pushed, many per second):
+  partial updates that are merged on top of the last snapshot.
+* ``GET /playlists/{id}`` and ``/playlists/{id}/items``: playlist properties
+  (loop, chain, cue, shuffle, time markers) and the clip that comes next. Only
+  fetched when the playlist or clip on air changes, plus a slow refresh.
+* ``GET /info``: version and computer name, once per connection.
 
-* polling of the REST API (always on, slowed to a heartbeat while push works)
-* push messages from the WebSocket (``playback_update_v1``)
-
-Both feed the same normaliser, so the entities never care where a value came
-from.
+Every clock value remembers when it arrived. A remaining time from a snapshot
+taken 20 seconds ago is 20 seconds older than it looks; using it as if it were
+fresh is what makes countdowns jump.
 
 Recorder friendliness
 ---------------------
-A playout clock changes every frame. Writing that into Home Assistant every
-second would flood the recorder database, so the coordinator turns the
-moving clock into stable values:
-
-* the media player position is only re-anchored when it jumps (seek, pause,
-  new clip); in between the frontend extrapolates it, as with any media player
-* "clip ends" and "next live" are timestamps, which the frontend renders as a
-  live countdown without any state being written
+* The media player position is only re-anchored when it jumps (seek, pause,
+  new clip); in between the frontend extrapolates it.
+* "Clip ends", "Playlist ends" and "Next live starts" are timestamps, which
+  the frontend renders as live countdowns without any state being written.
+* Clock-only push messages are not published at all unless an entity that
+  shows the running clock (elapsed, remaining, timecode) is enabled, and
+  then at most once a second.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -43,136 +51,91 @@ from .const import (
     DEFAULT_FPS,
     DOMAIN,
     HEARTBEAT_INTERVAL,
+    MAX_PLAYLIST_SCAN,
     MAX_STRING_LENGTH,
     PLAYLIST_REFRESH_EVERY,
 )
-from .timecode import format_hhmmss, parse_timecode
+from .timecode import format_hhmmss, format_timecode, parse_timecode
 
 if TYPE_CHECKING:
     from . import OnTheAirVideoConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
-# Softron has renamed and added payload keys across 4.x releases, so every
-# value is looked up through a list of candidates. The names confirmed by
-# Softron's own sample web pages come first.
-_STATUS_KEYS = ("playback_status", "status", "playback_state", "state")
-_PLAYING_KEYS = ("is_playing", "playing")
-_PAUSED_KEYS = ("is_paused", "paused")
-_TITLE_KEYS = (
-    "item_display_name",  # confirmed: /playback/playing
-    "display_name",
-    "clip_name",
-    "name",  # confirmed: playlist items
-    "file_name",
-    "filename",
-    "title",
-)
-_ELAPSED_KEYS = (
+# Push messages use slightly different names than the REST snapshot; both are
+# normalised to the REST names (from Softron's API documentation).
+_PUSH_RENAMES = {
+    "item_elapsed_time": "item_elapsed",
+    "item_remaining_time": "item_remaining",
+    "item_duration_time": "item_duration",
+    "playlist_elapsed_time": "playlist_elapsed",
+    "playlist_remaining_time": "playlist_remaining",
+}
+# Fields that only describe a clip on air; dropped when playback stops.
+_ITEM_FIELDS = (
+    "item_display_name",
+    "item_name",
+    "item_filename",
+    "item_unique_id",
     "item_elapsed",
-    "elapsed_time_timecode",
-    "elapsed_timecode",
-    "elapsed_time",
-    "elapsed",
-    "current_time",
-    "position",
-    "playback_position",
-)
-_REMAINING_KEYS = (
-    "item_remaining",  # confirmed: /playback/playing
-    "remaining_time_timecode",
-    "remaining_timecode",
-    "remaining_time",
-    "remaining",
-    "clip_remaining_time",
-)
-_DURATION_KEYS = (
+    "item_remaining",
     "item_duration",
-    "duration_timecode",
-    "playback_duration",
-    "duration",
-    "chained_playback_duration",
-    "non_chained_playback_duration",
 )
-_PLAYLIST_KEYS = (
-    "playlist_display_name",
-    "playlist_name",
-    "playing_playlist_name",
-    "document_name",
-)
-_PLAYLIST_ID_KEYS = ("playlist_unique_id", "playlist_uid")
-_NEXT_KEYS = (
-    "next_item_display_name",
-    "play_next_item_display_name",
-    "next_clip_display_name",
-    "next_display_name",
-)
-_NEXT_LIVE_KEYS = ("next_live_display_name",)
-_UNTIL_LIVE_KEYS = ("remaining_time_until_next_live",)
-_FPS_KEYS = ("fps", "frame_rate", "framerate", "video_output_fps")
-_VERSION_KEYS = ("version", "app_version", "application_version", "software_version")
-
-_ITEM_CONTAINER_KEYS = ("current_item", "playing_item", "item", "playback", "clip")
+# Clip types from Softron's documentation (enum clip_type).
+_CLIP_TYPE_COMMENT = 3
+_CLIP_TYPE_LIVE = 4
 
 # A countdown timestamp is only rewritten when it drifts more than this; small
-# jitter between polls must not create a new recorder row.
+# jitter between updates must not create a new recorder row.
 _TIMESTAMP_TOLERANCE = timedelta(seconds=2)
 # Same idea for the media player position anchor.
 _POSITION_TOLERANCE = 1.5
-
-
-def _walk(data: Any, depth: int = 0, max_depth: int = 3) -> Iterator[dict[str, Any]]:
-    """Yield every dict found in ``data``, shallowest first, bounded."""
-    if depth > max_depth:
-        return
-    if isinstance(data, dict):
-        yield data
-        for value in list(data.values())[:50]:
-            if isinstance(value, dict):
-                yield from _walk(value, depth + 1, max_depth)
-    elif isinstance(data, list):
-        for value in data[:5]:
-            if isinstance(value, dict):
-                yield from _walk(value, depth + 1, max_depth)
-
-
-def _lookup(sources: list[Any], keys: tuple[str, ...]) -> Any:
-    """Return the first non-empty value for ``keys`` found in ``sources``."""
-    dicts = [d for source in sources for d in _walk(source)]
-    for key in keys:
-        for candidate in dicts:
-            if key in candidate:
-                value = candidate[key]
-                if value not in (None, "", [], {}):
-                    return value
-    return None
-
-
-def _significant(data: OnTheAirVideoData) -> tuple[Any, ...]:
-    """Return the fields whose change must reach Home Assistant at once."""
-    return (
-        data.available,
-        data.status,
-        data.is_playing,
-        data.is_paused,
-        data.title,
-        data.playlist,
-        data.next_title,
-        data.next_live,
-        data.position_updated_at,
-        data.clip_ends_at,
-        data.next_live_at,
-    )
+# Clock-only push messages are published at most this often (when needed).
+_CLOCK_PUBLISH_INTERVAL = timedelta(seconds=1)
+# A push stream counts as live while its last message is this recent.
+_PUSH_FRESH = timedelta(seconds=1.5)
+# After a command the polled snapshot is trusted over the push stream.
+_COMMAND_WINDOW = timedelta(seconds=3)
+# Refresh after a command quickly; Home Assistant's default waits 10 s.
+_REQUEST_REFRESH_COOLDOWN = 0.5
 
 
 def _clean_str(value: Any) -> str | None:
     """Return ``value`` as a bounded, printable string, or None."""
-    if value is None or isinstance(value, (dict, list)):
+    if value is None or isinstance(value, (dict, list, bool)):
         return None
     text = "".join(ch for ch in str(value) if ch.isprintable()).strip()
     if not text:
         return None
     return text[:MAX_STRING_LENGTH]
+
+
+def _bool(value: Any) -> bool | None:
+    """Return a JSON boolean, or None when the field is missing or odd."""
+    return value if isinstance(value, bool) else None
+
+
+def _number(value: Any) -> float | None:
+    """Return a non-negative number of seconds from a number or a timecode."""
+    seconds = parse_timecode(value)
+    if seconds is None:
+        return None
+    return abs(seconds)
+
+
+@dataclass(frozen=True)
+class PlaylistInfo:
+    """Properties of one playlist."""
+
+    unique_id: str | None = None
+    name: str | None = None
+    loop: bool | None = None
+    chain: bool | None = None
+    cue: bool | None = None
+    shuffle: bool | None = None
+    time_markers: bool | None = None
+    is_front: bool | None = None
+    playing: bool = False
 
 
 @dataclass(frozen=True)
@@ -185,22 +148,24 @@ class OnTheAirVideoData:
     is_playing: bool = False
     is_paused: bool = False
     title: str | None = None
+    item_unique_id: str | None = None
     playlist: str | None = None
+    playlist_unique_id: str | None = None
+    playlist_info: PlaylistInfo | None = None
     next_title: str | None = None
     next_live: str | None = None
     fps: float = DEFAULT_FPS
-    version: str | None = None
 
-    # Raw clock values (seconds) -- these move every poll.
+    # Clock values (seconds) as last reported; these move all the time.
     elapsed: float | None = None
     remaining: float | None = None
     duration: float | None = None
-    until_next_live: float | None = None
 
     # Stable values derived from the clock.
     position: float | None = None
     position_updated_at: datetime | None = None
     clip_ends_at: datetime | None = None
+    playlist_ends_at: datetime | None = None
     next_live_at: datetime | None = None
 
     raw: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
@@ -219,6 +184,31 @@ class OnTheAirVideoData:
     def duration_timecode(self) -> str | None:
         """Duration as HH:MM:SS."""
         return format_hhmmss(self.duration)
+
+    @property
+    def timecode(self) -> str | None:
+        """Position in the clip as HH:MM:SS:FF."""
+        return format_timecode(self.elapsed, self.fps)
+
+
+def _significant(data: OnTheAirVideoData) -> tuple[Any, ...]:
+    """Return the fields whose change must reach Home Assistant at once."""
+    return (
+        data.available,
+        data.status,
+        data.is_playing,
+        data.is_paused,
+        data.title,
+        data.playlist,
+        data.playlist_info,
+        data.next_title,
+        data.next_live,
+        data.duration,
+        data.position_updated_at,
+        data.clip_ends_at,
+        data.playlist_ends_at,
+        data.next_live_at,
+    )
 
 
 class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
@@ -242,21 +232,41 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
             name=DOMAIN,
             update_interval=timedelta(seconds=scan_interval),
             always_update=False,
+            request_refresh_debouncer=Debouncer(
+                hass, _LOGGER, cooldown=_REQUEST_REFRESH_COOLDOWN, immediate=True
+            ),
         )
         self.client = client
         self.fallback_fps = fallback_fps
         self.host_is_local = True
+        self.info: dict[str, Any] = {}
+        # Entities that show the running clock register here; without them
+        # clock-only push messages are never published.
+        self.clock_listeners = 0
+
         self._scan_interval = timedelta(seconds=scan_interval)
         self._cycle = 0
-        self._playback: dict[str, Any] = {}
-        self._playing: dict[str, Any] | None = None
-        self._current_item: dict[str, Any] | None = None
-        self._playlists: list[dict[str, Any]] = []
-        self._push: dict[str, Any] = {}
-        self._logged_payload = False
-        self._push_logged = False
+        self._polled: dict[str, Any] = {}
+        self._polled_at = dt_util.utcnow()
+        self._pushed: dict[str, Any] = {}
+        self._pushed_times: dict[str, datetime] = {}
+        self._pushed_at = dt_util.utcnow()
+        self._taken_from_push: set[str] = set()
+        self._command_at = datetime.min.replace(tzinfo=dt_util.UTC)
         self._push_active = False
-        self._last_push_publish = datetime.min.replace(tzinfo=dt_util.UTC)
+        self._push_logged = False
+        self._logged_payload = False
+        self._last_publish = datetime.min.replace(tzinfo=dt_util.UTC)
+
+        self._playlist_info: PlaylistInfo | None = None
+        self._playlist_refresh_needed = True
+        self._items: list[dict[str, Any]] = []
+        self._items_key: tuple[str | None, str | None] = (None, None)
+        self._items_failed_key: tuple[str | None, str | None] | None = None
+        self._next_title: str | None = None
+        self._next_live_from_items: str | None = None
+        self._item_fps: float | None = None
+        self._info_needed = True
         self._previous: OnTheAirVideoData = OnTheAirVideoData()
 
     # -- push ----------------------------------------------------------
@@ -280,7 +290,8 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
             timedelta(seconds=HEARTBEAT_INTERVAL) if active else self._scan_interval
         )
         if not active:
-            self._push = {}
+            self._pushed = {}
+            self._pushed_times = {}
             if refresh:
                 self.config_entry.async_create_background_task(
                     self.hass, self.async_request_refresh(), name="OnTheAir Video re-poll"
@@ -294,21 +305,41 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
     def handle_push(self, payload: dict[str, Any]) -> None:
         """Merge a WebSocket message and publish it when it matters.
 
-        The playout clock can send a message per frame. Entities are only
-        refreshed when something visible changed, or at most once a second
-        for the clock itself.
+        While push messages arrive they are authoritative for every field they
+        carry; polling only fills in what push does not send (playlist name,
+        playlist remaining, next live).
         """
-        # Softron sends partial updates, so merge instead of replacing.
-        self._push.update(payload)
         if not self._push_logged:
             self._push_logged = True
             _LOGGER.debug("First push payload keys: %s", sorted(payload)[:40])
 
+        self.set_push_active(True)
+        self._pushed_at = dt_util.utcnow()
+        for key, value in payload.items():
+            name = _PUSH_RENAMES.get(key, key)
+            self._pushed[name] = value
+            self._pushed_times[name] = self._pushed_at
+
         data = self._build(available=True)
-        now = dt_util.utcnow()
-        changed = self.data is None or _significant(data) != _significant(self.data)
-        if changed or now - self._last_push_publish >= timedelta(seconds=1):
-            self._last_push_publish = now
+        previous = self.data
+        if previous is None or _significant(data) != _significant(previous):
+            self._last_publish = self._pushed_at
+            self.async_set_updated_data(data)
+            if previous is not None and (
+                data.item_unique_id != previous.item_unique_id
+                or data.playlist_unique_id != previous.playlist_unique_id
+                or data.status != previous.status
+            ):
+                # New clip, playlist or status: fetch what push does not carry
+                # (playlist name, next clip, next live) right away.
+                self.config_entry.async_create_background_task(
+                    self.hass, self.async_request_refresh(), name="OnTheAir Video resync"
+                )
+        elif (
+            self.clock_listeners > 0
+            and self._pushed_at - self._last_publish >= _CLOCK_PUBLISH_INTERVAL
+        ):
+            self._last_publish = self._pushed_at
             self.async_set_updated_data(data)
 
     # -- polling -------------------------------------------------------
@@ -316,13 +347,15 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
     async def _async_update_data(self) -> OnTheAirVideoData:
         """Poll the application."""
         try:
-            self._playback = await self.client.async_get_playback()
+            polled = await self.client.async_get_playing()
         except OnTheAirVideoAuthError as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="invalid_auth"
             ) from err
         except OnTheAirVideoConnectionError as err:
             # The Mac is off or OnTheAir Video is not running.
+            self._info_needed = True
+            self.client.invalidate_token()
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="cannot_connect",
@@ -335,23 +368,32 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
                 translation_placeholders={"error": str(err)},
             ) from err
 
-        self._playing = await self._optional(self.client.async_get_playing())
-        self._current_item = await self._optional(self.client.async_get_current_item())
-
-        if self._cycle % PLAYLIST_REFRESH_EVERY == 0:
-            playlists = await self._optional(self.client.async_get_playlists())
-            if playlists is not None:
-                self._playlists = playlists
-        self._cycle += 1
+        now = dt_util.utcnow()
+        if (
+            self._push_is_fresh(now)
+            and _status_kind(polled) == "stopped"
+            and _status_kind(self._pushed) == "playing"
+        ):
+            # Contradicts the push stream of a moment ago (some versions lag
+            # in their REST status). Keep the previous snapshot rather than
+            # let the status flicker.
+            _LOGGER.debug("Ignoring a 'stopped' snapshot while push reports playing")
+        else:
+            # A snapshot replaces everything polled before it.
+            self._polled = polled
+            self._polled_at = now
 
         if not self._logged_payload:
             self._logged_payload = True
-            _LOGGER.debug(
-                "Payload keys -- playback=%s playing=%s current_item=%s",
-                sorted(self._playback)[:40],
-                sorted(self._playing or {})[:40],
-                sorted(self._current_item or {})[:40],
-            )
+            _LOGGER.debug("Playback payload keys: %s", sorted(polled)[:40])
+
+        if self._info_needed:
+            await self._async_update_info()
+
+        merged = self._merged()
+        await self._async_update_playlist(merged)
+        await self._async_update_items(merged)
+        self._cycle += 1
 
         return self._build(available=True)
 
@@ -364,139 +406,241 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
                 translation_domain=DOMAIN, translation_key="invalid_auth"
             ) from err
         except OnTheAirVideoError as err:
-            _LOGGER.debug("Optional endpoint unavailable: %s", err)
+            _LOGGER.debug("Optional request failed: %s", err)
             return None
+
+    async def _async_update_info(self) -> None:
+        """Read version and computer name once per connection."""
+        info = await self._optional(self.client.async_get_info())
+        if not isinstance(info, dict):
+            return
+        self._info_needed = False
+        self.info = info
+        self.apply_device_info()
+
+    def apply_device_info(self) -> None:
+        """Put the version and application name from /info on the device."""
+        if not self.info:
+            return
+        registry = dr.async_get(self.hass)
+        device = next(
+            (
+                device
+                for device in dr.async_entries_for_config_entry(
+                    registry, self.config_entry.entry_id
+                )
+                if (DOMAIN, self.config_entry.entry_id) in device.identifiers
+            ),
+            None,
+        )
+        if device is None:
+            return
+        version = _clean_str(self.info.get("application_version"))
+        build = _clean_str(self.info.get("application_build_number"))
+        registry.async_update_device(
+            device.id,
+            model=_clean_str(self.info.get("application_name")) or device.model,
+            sw_version=f"{version} ({build})" if version and build else version,
+        )
+
+    async def _async_update_playlist(self, merged: dict[str, Any]) -> None:
+        """Refresh the properties of the playlist on air (or the front one)."""
+        playing_id = _clean_str(merged.get("playlist_unique_id"))
+        known_id = self._playlist_info.unique_id if self._playlist_info else None
+        changed = playing_id is not None and playing_id != known_id
+        due = self._cycle % PLAYLIST_REFRESH_EVERY == 0
+        if not (changed or due or self._playlist_refresh_needed):
+            return
+        self._playlist_refresh_needed = False
+
+        if playing_id is not None:
+            data = await self._optional(self.client.async_get_playlist(playing_id))
+            if isinstance(data, dict):
+                self._playlist_info = _playlist_info(data, playing=True)
+            return
+
+        # Nothing plays: show the front playlist, the one a "play" would start.
+        first: dict[str, Any] | None = None
+        for index in range(MAX_PLAYLIST_SCAN):
+            data = await self._optional(self.client.async_get_playlist(index))
+            if not isinstance(data, dict):
+                break
+            first = first or data
+            if data.get("is_front") is True:
+                self._playlist_info = _playlist_info(data, playing=False)
+                return
+        self._playlist_info = _playlist_info(first, playing=False) if first else None
+
+    def request_playlist_refresh(self) -> None:
+        """Re-read playlist properties on the next poll (after a change)."""
+        self._playlist_refresh_needed = True
+
+    async def _async_update_items(self, merged: dict[str, Any]) -> None:
+        """Work out the next clip when the clip on air changes."""
+        playlist_id = _clean_str(merged.get("playlist_unique_id"))
+        item_id = _clean_str(merged.get("item_unique_id"))
+        key = (playlist_id, item_id)
+        if playlist_id is None or item_id is None:
+            self._items_key = key
+            self._next_title = None
+            self._next_live_from_items = None
+            return
+        if key in (self._items_key, self._items_failed_key):
+            return
+
+        items = await self._optional(self.client.async_get_playlist_items(playlist_id))
+        if not isinstance(items, list):
+            self._items_failed_key = key
+            return
+        self._items = items
+        self._items_key = key
+        self._items_failed_key = None
+
+        info = self._playlist_info
+        self._next_title, self._next_live_from_items, self._item_fps = _next_from_items(
+            items,
+            item_id,
+            loop=bool(info and info.loop),
+            shuffle=bool(info and info.shuffle),
+        )
 
     # -- normalising ---------------------------------------------------
 
+    def _push_is_fresh(self, now: datetime) -> bool:
+        """Return True while push messages stream in and no command just went out.
+
+        A streaming push is the truth for what it carries; right after a
+        command (pause, stop, ...) the next poll is, because the push stream
+        may simply go quiet instead of announcing the change.
+        """
+        return (
+            self._push_active
+            and now - self._pushed_at < _PUSH_FRESH
+            and now - self._command_at > _COMMAND_WINDOW
+        )
+
+    def _merged(self) -> dict[str, Any]:
+        """Combine snapshot and push: per field the newest value wins."""
+        now = dt_util.utcnow()
+        fresh = self._push_is_fresh(now)
+        merged = dict(self._polled)
+        self._taken_from_push = set()
+        for key, value in self._pushed.items():
+            if fresh or self._pushed_times.get(key, now) >= self._polled_at:
+                merged[key] = value
+                self._taken_from_push.add(key)
+        if _status_kind(merged) == "stopped":
+            for key in _ITEM_FIELDS:
+                merged.pop(key, None)
+        return merged
+
+    def _source_time(self, key: str) -> datetime:
+        """Return when the value used for ``key`` was measured."""
+        if key in self._taken_from_push:
+            return self._pushed_times.get(key, self._pushed_at)
+        return self._polled_at
+
+    def note_command(self) -> None:
+        """Remember that a command went out: the next poll shows its effect."""
+        self._command_at = dt_util.utcnow()
+
     def _build(self, available: bool) -> OnTheAirVideoData:
         """Turn the raw payloads into a normalised snapshot."""
-        playback = self._playback
-        item_sources: list[Any] = []
-        if self._push:
-            item_sources.append(self._push)
-        if self._playing:
-            item_sources.append(self._playing)
-        if self._current_item:
-            item_sources.append(self._current_item)
-        for key in _ITEM_CONTAINER_KEYS:
-            value = playback.get(key)
-            if isinstance(value, dict):
-                item_sources.append(value)
-        sources: list[Any] = [*item_sources, playback]
+        merged = self._merged()
+        now = dt_util.utcnow()
 
-        fps = parse_timecode(_lookup(sources, _FPS_KEYS)) or self.fallback_fps
-        if fps <= 0 or fps > 240:
-            fps = self.fallback_fps
+        kind = _status_kind(merged)
+        is_paused = kind == "paused"
+        is_playing = kind == "playing"
 
-        status_raw = _clean_str(_lookup(sources, _STATUS_KEYS))
-        status = status_raw.lower() if status_raw else None
+        fps = self._item_fps or self.fallback_fps
 
-        is_playing = bool(_lookup(sources, _PLAYING_KEYS))
-        is_paused = bool(_lookup(sources, _PAUSED_KEYS))
-        if status:
-            if "paus" in status:
-                is_paused = True
-            elif "play" in status or "run" in status:
-                is_playing = True
-            elif "stop" in status or "idle" in status:
-                is_playing = False
-                is_paused = False
-
-        elapsed = parse_timecode(_lookup(sources, _ELAPSED_KEYS), fps)
-        remaining = parse_timecode(_lookup(sources, _REMAINING_KEYS), fps)
-        duration = parse_timecode(_lookup(sources, _DURATION_KEYS), fps)
-        if remaining is not None:
-            remaining = abs(remaining)
-        if duration is not None:
-            duration = abs(duration)
-
+        elapsed = _number(merged.get("item_elapsed"))
+        remaining = _number(merged.get("item_remaining"))
+        duration = _number(merged.get("item_duration"))
         if duration is None and elapsed is not None and remaining is not None:
             duration = elapsed + remaining
+        elapsed_at = self._source_time("item_elapsed")
+        remaining_at = self._source_time("item_remaining")
         if elapsed is None and duration is not None and remaining is not None:
             elapsed = max(duration - remaining, 0.0)
+            elapsed_at = remaining_at
 
-        # A clip that is counting down is a clip that is playing, even when
-        # the payload carries no explicit flag (as on /playback/playing).
-        if (
-            not is_playing
-            and not is_paused
-            and status is None
-            and remaining is not None
-            and self._previous.remaining is not None
-            and remaining < self._previous.remaining
-        ):
-            is_playing = True
-
-        title = _clean_str(_lookup(item_sources or sources, _TITLE_KEYS))
-        playlist = self._resolve_playlist(sources)
-        until_next_live = parse_timecode(_lookup(sources, _UNTIL_LIVE_KEYS), fps)
-
-        now = dt_util.utcnow()
-        position, position_updated_at = self._anchor_position(
-            elapsed, is_playing and not is_paused, title, now
+        title = _clean_str(
+            merged.get("item_display_name")
+            or merged.get("item_name")
+            or merged.get("item_filename")
         )
-        clip_ends_at = self._stable_timestamp(
+        playlist_id = _clean_str(merged.get("playlist_unique_id"))
+        info = self._playlist_info
+        playlist_name = _clean_str(merged.get("playlist_display_name"))
+        if playlist_name is None and info is not None and info.unique_id == playlist_id:
+            playlist_name = info.name
+
+        # Clock values become absolute times based on when they were measured.
+        position, position_updated_at = self._anchor_position(
+            elapsed, elapsed_at, is_playing, title, now
+        )
+        clip_ends_at = self._stable(
             self._previous.clip_ends_at,
-            now + timedelta(seconds=remaining)
-            if remaining is not None and is_playing and not is_paused
+            remaining_at + timedelta(seconds=remaining)
+            if remaining is not None and is_playing
             else None,
         )
-        next_live_at = self._stable_timestamp(
-            self._previous.next_live_at,
-            now + timedelta(seconds=abs(until_next_live)) if until_next_live is not None else None,
+        playlist_remaining = _number(merged.get("playlist_remaining"))
+        playlist_ends_at = self._stable(
+            self._previous.playlist_ends_at,
+            self._source_time("playlist_remaining") + timedelta(seconds=playlist_remaining)
+            if playlist_remaining is not None and is_playing
+            else None,
         )
+        until_live = _number(merged.get("remaining_time_until_next_live"))
+        next_live_at = self._stable(
+            self._previous.next_live_at,
+            self._source_time("remaining_time_until_next_live") + timedelta(seconds=until_live)
+            if until_live is not None and is_playing
+            else None,
+        )
+        next_live = _clean_str(merged.get("next_live_display_name"))
+        if next_live is None and kind != "stopped":
+            next_live = self._next_live_from_items
 
         data = OnTheAirVideoData(
             available=available,
-            status=status_raw,
-            is_playing=is_playing and not is_paused,
+            status=_clean_str(merged.get("playback_status")) or _status_label(kind),
+            is_playing=is_playing,
             is_paused=is_paused,
             title=title,
-            playlist=playlist,
-            next_title=_clean_str(_lookup(sources, _NEXT_KEYS)),
-            next_live=_clean_str(_lookup(sources, _NEXT_LIVE_KEYS)),
+            item_unique_id=_clean_str(merged.get("item_unique_id")),
+            playlist=playlist_name,
+            playlist_unique_id=playlist_id,
+            playlist_info=info,
+            next_title=self._next_title if kind != "stopped" else None,
+            next_live=next_live,
             fps=fps,
-            version=_clean_str(_lookup([playback], _VERSION_KEYS)),
             elapsed=elapsed,
             remaining=remaining,
             duration=duration,
-            until_next_live=until_next_live,
             position=position,
             position_updated_at=position_updated_at,
             clip_ends_at=clip_ends_at,
+            playlist_ends_at=playlist_ends_at,
             next_live_at=next_live_at,
             raw={
-                "playback": playback,
-                "playing": self._playing,
-                "current_item": self._current_item,
-                "playlists": self._playlists,
-                "push": self._push,
+                "playback": self._polled,
+                "push": self._pushed,
+                "playlist": asdict(info) if info else None,
+                "info": self.info,
+                "items_count": len(self._items),
             },
         )
         self._previous = data
         return data
 
-    def _resolve_playlist(self, sources: list[Any]) -> str | None:
-        """Find the name of the playlist that is on air."""
-        name = _clean_str(_lookup(sources, _PLAYLIST_KEYS))
-        if name:
-            return name
-
-        playlist_id = _lookup(sources, _PLAYLIST_ID_KEYS)
-        if playlist_id is not None:
-            for entry in self._playlists:
-                if entry.get("unique_id") == playlist_id:
-                    return _clean_str(entry.get("name") or entry.get("display_name"))
-
-        if len(self._playlists) == 1:
-            only = self._playlists[0]
-            return _clean_str(only.get("name") or only.get("display_name"))
-        return None
-
     def _anchor_position(
         self,
         elapsed: float | None,
+        measured_at: datetime,
         moving: bool,
         title: str | None,
         now: datetime,
@@ -515,17 +659,103 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
         ):
             expected = previous.position
             if moving:
-                expected += (now - previous.position_updated_at).total_seconds()
+                expected += (measured_at - previous.position_updated_at).total_seconds()
             if abs(expected - elapsed) <= _POSITION_TOLERANCE:
                 return previous.position, previous.position_updated_at
 
-        return elapsed, now
+        # The value was measured at ``measured_at``; that is the anchor time,
+        # never "now" (a snapshot can be seconds old).
+        return elapsed, min(measured_at, now)
 
     @staticmethod
-    def _stable_timestamp(previous: datetime | None, current: datetime | None) -> datetime | None:
+    def _stable(previous: datetime | None, current: datetime | None) -> datetime | None:
         """Keep the previous timestamp when it is still within tolerance."""
         if current is None:
             return None
         if previous is not None and abs(current - previous) <= _TIMESTAMP_TOLERANCE:
             return previous
         return current.replace(microsecond=0)
+
+
+def _status_kind(state: dict[str, Any]) -> str:
+    """Return "playing", "paused" or "stopped"."""
+    status = state.get("playback_status")
+    if isinstance(status, str) and status.strip():
+        lowered = status.lower()
+        if "paus" in lowered:
+            return "paused"
+        if "play" in lowered:
+            return "playing"
+        return "stopped"
+    if _bool(state.get("is_paused")):
+        return "paused"
+    if _bool(state.get("is_playing")):
+        return "playing"
+    return "stopped"
+
+
+def _status_label(kind: str) -> str:
+    """Return a readable status when OnTheAir Video sent none."""
+    return {"playing": "Playing", "paused": "Paused"}.get(kind, "Stopped")
+
+
+def _playlist_info(data: dict[str, Any], playing: bool) -> PlaylistInfo:
+    """Return the properties of a playlist object."""
+    return PlaylistInfo(
+        unique_id=_clean_str(data.get("unique_id")),
+        name=_clean_str(data.get("name")),
+        loop=_bool(data.get("loop")),
+        chain=_bool(data.get("chain")),
+        cue=_bool(data.get("cue")),
+        shuffle=_bool(data.get("shuffle")),
+        time_markers=_bool(data.get("enable_clocked_items")),
+        is_front=_bool(data.get("is_front")),
+        playing=playing,
+    )
+
+
+def _playable(item: dict[str, Any]) -> bool:
+    """Return True for a clip that will really play (no comment, not disabled)."""
+    return (
+        item.get("clip_type") != _CLIP_TYPE_COMMENT
+        and item.get("is_disabled") is not True
+        and bool(item.get("unique_id"))
+    )
+
+
+def _item_name(item: dict[str, Any]) -> str | None:
+    """Return the display name of a playlist item."""
+    return _clean_str(item.get("name") or item.get("filename"))
+
+
+def _next_from_items(
+    items: list[dict[str, Any]], current_id: str, loop: bool, shuffle: bool
+) -> tuple[str | None, str | None, float | None]:
+    """Return (next clip, next live clip, frame rate of the current clip)."""
+    index = next((i for i, item in enumerate(items) if item.get("unique_id") == current_id), None)
+    if index is None:
+        return None, None, None
+
+    fps = parse_timecode(items[index].get("frames_per_second"))
+    fps = fps if fps and 0 < fps <= 240 else None
+
+    # A clip set as "Play next" wins over the playlist order.
+    cued = next((item for item in items if item.get("is_cued_as_next") is True), None)
+
+    order = items[index + 1 :]
+    if loop:
+        order = order + items[: index + 1]
+    upcoming = [item for item in order if _playable(item)]
+
+    if cued is not None:
+        next_title = _item_name(cued)
+    elif shuffle:
+        next_title = None  # Shuffle: OnTheAir Video picks at random.
+    else:
+        next_title = _item_name(upcoming[0]) if upcoming else None
+
+    next_live = next(
+        (_item_name(item) for item in upcoming if item.get("clip_type") == _CLIP_TYPE_LIVE),
+        None,
+    )
+    return next_title, next_live, fps

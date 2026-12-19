@@ -30,6 +30,7 @@ TO_REDACT_KEYS = {
     "username",
     "password",
     "token",
+    "computer_name",
 }
 _MAX_DEPTH = 6
 
@@ -69,6 +70,9 @@ async def async_get_config_entry_diagnostics(
             "push_active": coordinator.push_active,
             "host_is_local": coordinator.host_is_local,
             "update_interval": str(coordinator.update_interval),
+            "logged_in": coordinator.client.has_credentials,
+            "access_level": coordinator.client.access_level,
+            "clock_listeners": coordinator.clock_listeners,
         },
         "parsed": None
         if data is None
@@ -83,7 +87,21 @@ async def async_get_config_entry_diagnostics(
             "remaining": data.remaining,
             "duration": data.duration,
             "fps": data.fps,
+            "next_live": data.next_live,
+            "playlist_info": None
+            if data.playlist_info is None
+            else {
+                "loop": data.playlist_info.loop,
+                "chain": data.playlist_info.chain,
+                "cue": data.playlist_info.cue,
+                "shuffle": data.playlist_info.shuffle,
+                "time_markers": data.playlist_info.time_markers,
+                "playing": data.playlist_info.playing,
+            },
             "clip_ends_at": data.clip_ends_at.isoformat() if data.clip_ends_at else None,
+            "playlist_ends_at": (
+                data.playlist_ends_at.isoformat() if data.playlist_ends_at else None
+            ),
         },
         "raw": None if data is None else _scrub(data.raw),
     }

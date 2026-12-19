@@ -1,5 +1,31 @@
 # Changelog
 
+## v1.1.0 - 2026-12-19
+
+### Added
+- Loop, Chain and Cue mode binary sensors (and Shuffle, disabled by default) for the playlist on air, or the front playlist when nothing plays.
+- Time markers switch with the real state, replacing the Enable / Disable time markers buttons (removed automatically).
+- Cue trigger (space bar) button.
+- Playlist ends timestamp sensor.
+- Timecode sensor (`HH:MM:SS:FF`), disabled by default.
+- Next clip worked out from the playlist: comments and disabled clips skipped, "Play next" respected, loop wraps around, unknown in shuffle.
+- Version, build and application name on the device, from `GET /info`.
+- Login with OnTheAir Video's token mechanism (`PUT /authorize`), renewed after a restart of OnTheAir Video; a clear message when the user's access level does not allow a command.
+
+### Fixed
+- Discovery: OnTheAir Video announces itself as `_ontheairvideo_http._tcp`; the IPv4 address is used.
+- Clip ends, Next clip, Next live and On air now follow the fields OnTheAir Video really sends (`item_elapsed_time`, `item_remaining_time`, `playback_status`).
+- Clip ends no longer jumps: a remaining time keeps the moment it was measured, and a polled snapshot no longer overrides the live push stream.
+- Play on a paused clip resumes it instead of restarting the playlist; pause on a paused clip no longer resumes it.
+- Pause, stop and switch changes show at once instead of after 10 seconds.
+- `/playback/current_item` is no longer requested every poll.
+- Uses `dr.async_entries_for_config_entry` instead of `device_registry.async_get_device`, deprecated in Home Assistant 2026.10.
+
+### Changed
+- Clock-only push messages are not passed on at all unless a clock sensor (Timecode, Elapsed, Remaining) is enabled.
+- Push silence is detected after 5 seconds instead of 15.
+- Commands use the documented GET requests and check OnTheAir Video's `success` answer.
+
 ## v1.0.1 - 2026-12-19
 
 ### Changed

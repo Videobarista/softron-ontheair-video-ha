@@ -25,6 +25,9 @@ class OnTheAirVideoSensorDescription(SensorEntityDescription):
 
     value_fn: Callable[[OnTheAirVideoCoordinator, OnTheAirVideoData], Any]
     attrs_fn: Callable[[OnTheAirVideoData], dict[str, Any]] | None = None
+    # Shows the running clock: only while such a sensor is enabled are
+    # clock-only push messages published at all (at most once a second).
+    clock: bool = False
 
 
 def _seconds(value: float | None) -> float | None:
@@ -48,20 +51,28 @@ SENSORS: tuple[OnTheAirVideoSensorDescription, ...] = (
     OnTheAirVideoSensorDescription(
         key="playlist",
         translation_key="playlist",
-        value_fn=lambda _, data: data.playlist,
+        value_fn=lambda _, data: (
+            data.playlist or (data.playlist_info.name if data.playlist_info else None)
+        ),
     ),
     OnTheAirVideoSensorDescription(
         key="next_clip",
         translation_key="next_clip",
         value_fn=lambda _, data: data.next_title,
     ),
-    # A timestamp renders as a live countdown in the frontend ("in 3 minutes")
+    # Timestamps render as a live countdown in the frontend ("in 3 minutes")
     # without Home Assistant writing a new state every second.
     OnTheAirVideoSensorDescription(
         key="clip_ends",
         translation_key="clip_ends",
         device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=lambda _, data: data.clip_ends_at,
+    ),
+    OnTheAirVideoSensorDescription(
+        key="playlist_ends",
+        translation_key="playlist_ends",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda _, data: data.playlist_ends_at,
     ),
     OnTheAirVideoSensorDescription(
         key="duration",
@@ -85,8 +96,15 @@ SENSORS: tuple[OnTheAirVideoSensorDescription, ...] = (
         entity_registry_enabled_default=False,
         value_fn=lambda _, data: data.next_live_at,
     ),
-    # Every-second clocks: off by default because they write a new state each
-    # poll. Prefer "Clip ends" for dashboards and automations.
+    # Running clocks: off by default because they write a new state every
+    # second. Prefer "Clip ends" for dashboards and automations.
+    OnTheAirVideoSensorDescription(
+        key="timecode",
+        translation_key="timecode",
+        entity_registry_enabled_default=False,
+        clock=True,
+        value_fn=lambda _, data: data.timecode,
+    ),
     OnTheAirVideoSensorDescription(
         key="elapsed",
         translation_key="elapsed",
@@ -94,6 +112,7 @@ SENSORS: tuple[OnTheAirVideoSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfTime.SECONDS,
         suggested_display_precision=0,
         entity_registry_enabled_default=False,
+        clock=True,
         value_fn=lambda _, data: _seconds(data.elapsed),
         attrs_fn=lambda data: {"timecode": data.elapsed_timecode},
     ),
@@ -104,6 +123,7 @@ SENSORS: tuple[OnTheAirVideoSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfTime.SECONDS,
         suggested_display_precision=0,
         entity_registry_enabled_default=False,
+        clock=True,
         value_fn=lambda _, data: _seconds(data.remaining),
         attrs_fn=lambda data: {"timecode": data.remaining_timecode},
     ),
@@ -154,6 +174,18 @@ class OnTheAirVideoSensor(OnTheAirVideoEntity, SensorEntity):
         """Initialise the sensor."""
         super().__init__(coordinator, description.key)
         self.entity_description = description
+
+    async def async_added_to_hass(self) -> None:
+        """Ask for running-clock updates only while a clock sensor exists."""
+        await super().async_added_to_hass()
+        if self.entity_description.clock:
+            self.coordinator.clock_listeners += 1
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Stop the running-clock updates when no clock sensor is left."""
+        if self.entity_description.clock:
+            self.coordinator.clock_listeners = max(self.coordinator.clock_listeners - 1, 0)
+        await super().async_will_remove_from_hass()
 
     @property
     def native_value(self) -> str | float | datetime | None:

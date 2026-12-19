@@ -13,8 +13,9 @@ from custom_components.softron_ontheair_video.api import (
     OnTheAirVideoAuthError,
     OnTheAirVideoConnectionError,
     OnTheAirVideoError,
+    OnTheAirVideoPermissionError,
 )
-from custom_components.softron_ontheair_video.const import CONF_USE_WEBSOCKET
+from custom_components.softron_ontheair_video.const import CONF_USE_WEBSOCKET, DOMAIN
 from custom_components.softron_ontheair_video.diagnostics import async_get_config_entry_diagnostics
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
 from homeassistant.components.camera import async_get_image
@@ -24,16 +25,34 @@ from homeassistant.components.media_player import (
     SERVICE_MEDIA_PAUSE,
     SERVICE_MEDIA_PLAY,
 )
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    SERVICE_TURN_OFF,
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+from .conftest import STOPPED
 
 MEDIA_PLAYER = "media_player.ontheair_video"
 CLIP_SENSOR = "sensor.ontheair_video_current_clip"
 PLAYLIST_SENSOR = "sensor.ontheair_video_playlist"
+NEXT_CLIP_SENSOR = "sensor.ontheair_video_next_clip"
 CLIP_ENDS_SENSOR = "sensor.ontheair_video_clip_ends"
+PLAYLIST_ENDS_SENSOR = "sensor.ontheair_video_playlist_ends"
+TIMECODE_SENSOR = "sensor.ontheair_video_timecode"
 ON_AIR = "binary_sensor.ontheair_video_on_air"
+LOOP = "binary_sensor.ontheair_video_loop"
+CHAIN = "binary_sensor.ontheair_video_chain"
+CUE_MODE = "binary_sensor.ontheair_video_cue_mode"
+TIME_MARKERS = "switch.ontheair_video_time_markers"
+CUE_BUTTON = "button.ontheair_video_cue_trigger_space_bar"
 NEXT_LIVE_BUTTON = "button.ontheair_video_skip_to_next_live"
 PREVIEW = "camera.ontheair_video_output_preview"
 
@@ -48,31 +67,69 @@ async def _setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
 async def test_setup_and_states(
     hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
 ) -> None:
-    """A running instance becomes a playing media player with sensors."""
+    """A playing instance becomes a playing media player with its playlist."""
     await _setup(hass, mock_config_entry)
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
     player = hass.states.get(MEDIA_PLAYER)
-    assert player is not None
     assert player.state == "playing"
     assert player.attributes["media_title"] == "Opening titles"
     assert player.attributes["media_playlist"] == "Evening show"
     assert player.attributes["media_duration"] == 60
-    assert player.attributes["next_clip"] == "Bumper 03"
+    assert player.attributes["chain"] is True
     assert player.attributes["entity_picture"] is not None
 
     assert hass.states.get(CLIP_SENSOR).state == "Opening titles"
     assert hass.states.get(PLAYLIST_SENSOR).state == "Evening show"
+    # The next clip skips the comment and the disabled clip.
+    assert hass.states.get(NEXT_CLIP_SENSOR).state == "Bumper 03"
     assert hass.states.get(CLIP_ENDS_SENSOR).state not in ("unknown", STATE_UNAVAILABLE)
+    assert hass.states.get(PLAYLIST_ENDS_SENSOR).state not in ("unknown", STATE_UNAVAILABLE)
     assert hass.states.get(ON_AIR).state == STATE_ON
+    assert hass.states.get(LOOP).state == STATE_OFF
+    assert hass.states.get(CHAIN).state == STATE_ON
+    assert hass.states.get(CUE_MODE).state == STATE_OFF
+    assert hass.states.get(LOOP).attributes["playlist"] == "Evening show"
+    assert hass.states.get(TIME_MARKERS).state == STATE_ON
     assert hass.states.get(PREVIEW) is not None
+    # Running clocks are off by default (recorder).
+    assert hass.states.get(TIMECODE_SENSOR) is None
+
+
+async def test_device_gets_version_from_info(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """The device shows the application and version from /info."""
+    await _setup(hass, mock_config_entry)
+    devices = dr.async_entries_for_config_entry(dr.async_get(hass), mock_config_entry.entry_id)
+    assert len(devices) == 1
+    device = devices[0]
+    assert device.model == "OnTheAir Video"
+    assert device.sw_version == "4.5.7 (405070)"
+
+
+async def test_stopped_shows_front_playlist(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """With nothing on air the playlist properties of the front playlist show."""
+    mock_client.async_get_playing.return_value = dict(STOPPED)
+    await _setup(hass, mock_config_entry)
+
+    assert hass.states.get(MEDIA_PLAYER).state == "idle"
+    assert hass.states.get(ON_AIR).state == STATE_OFF
+    assert hass.states.get(CLIP_SENSOR).state == "unknown"
+    assert hass.states.get(NEXT_CLIP_SENSOR).state == "unknown"
+    assert hass.states.get(CLIP_ENDS_SENSOR).state == "unknown"
+    assert hass.states.get(CHAIN).state == STATE_ON
+    assert hass.states.get(CHAIN).attributes["playlist_on_air"] is False
+    mock_client.async_get_playlist.assert_any_await(0)
 
 
 async def test_setup_while_offline(
     hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
 ) -> None:
     """Quit software must not fail the setup: player off, rest unavailable."""
-    mock_client.async_get_playback.side_effect = OnTheAirVideoConnectionError("refused")
+    mock_client.async_get_playing.side_effect = OnTheAirVideoConnectionError("refused")
     await _setup(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
@@ -88,11 +145,11 @@ async def test_recovers_when_software_starts(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """The entry picks the instance up as soon as it answers again."""
-    mock_client.async_get_playback.side_effect = OnTheAirVideoConnectionError("refused")
+    mock_client.async_get_playing.side_effect = OnTheAirVideoConnectionError("refused")
     await _setup(hass, mock_config_entry)
     assert hass.states.get(MEDIA_PLAYER).state == STATE_OFF
 
-    mock_client.async_get_playback.side_effect = None
+    mock_client.async_get_playing.side_effect = None
     freezer.tick(timedelta(seconds=5))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
@@ -111,7 +168,7 @@ async def test_goes_off_when_software_quits(
     await _setup(hass, mock_config_entry)
     assert hass.states.get(MEDIA_PLAYER).state == "playing"
 
-    mock_client.async_get_playback.side_effect = OnTheAirVideoConnectionError("refused")
+    mock_client.async_get_playing.side_effect = OnTheAirVideoConnectionError("refused")
     freezer.tick(timedelta(seconds=5))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
@@ -124,7 +181,7 @@ async def test_refused_credentials_start_reauth(
     hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
 ) -> None:
     """Refused credentials stop the setup and ask for new ones."""
-    mock_client.async_get_playback.side_effect = OnTheAirVideoAuthError("nope")
+    mock_client.async_get_playing.side_effect = OnTheAirVideoAuthError("nope")
     await _setup(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
@@ -132,28 +189,72 @@ async def test_refused_credentials_start_reauth(
     assert any(flow["context"]["source"] == SOURCE_REAUTH for flow in flows)
 
 
-async def test_media_player_commands(
+async def test_play_resumes_a_paused_clip(
     hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Transport controls reach the client."""
+    """Play on a paused clip resumes it: OnTheAir Video's play would start over."""
+    mock_client.async_get_playing.return_value = {
+        **mock_client.async_get_playing.return_value,
+        "is_playing": False,
+        "is_paused": True,
+        "playback_status": "Paused",
+    }
     await _setup(hass, mock_config_entry)
+    assert hass.states.get(MEDIA_PLAYER).state == "paused"
 
-    for service, method in (
-        (SERVICE_MEDIA_PLAY, mock_client.async_play),
-        (SERVICE_MEDIA_PAUSE, mock_client.async_pause),
-        (SERVICE_MEDIA_NEXT_TRACK, mock_client.async_skip_next),
-    ):
-        await hass.services.async_call(
-            MP_DOMAIN, service, {ATTR_ENTITY_ID: MEDIA_PLAYER}, blocking=True
-        )
-        method.assert_awaited()
+    await hass.services.async_call(
+        MP_DOMAIN, SERVICE_MEDIA_PLAY, {ATTR_ENTITY_ID: MEDIA_PLAYER}, blocking=True
+    )
+    mock_client.async_resume.assert_awaited_once()
+    mock_client.async_play.assert_not_called()
+
+    # Pause on a paused clip must not toggle it back to playing.
+    await hass.services.async_call(
+        MP_DOMAIN, SERVICE_MEDIA_PAUSE, {ATTR_ENTITY_ID: MEDIA_PLAYER}, blocking=True
+    )
+    mock_client.async_pause.assert_not_called()
+
+
+async def test_play_while_playing_does_not_restart(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """Play while playing sends nothing (it would restart the playlist)."""
+    await _setup(hass, mock_config_entry)
+    await hass.services.async_call(
+        MP_DOMAIN, SERVICE_MEDIA_PLAY, {ATTR_ENTITY_ID: MEDIA_PLAYER}, blocking=True
+    )
+    mock_client.async_play.assert_not_called()
+    mock_client.async_resume.assert_not_called()
+
+    await hass.services.async_call(
+        MP_DOMAIN, SERVICE_MEDIA_PAUSE, {ATTR_ENTITY_ID: MEDIA_PLAYER}, blocking=True
+    )
+    mock_client.async_pause.assert_awaited_once()
+
+    await hass.services.async_call(
+        MP_DOMAIN, SERVICE_MEDIA_NEXT_TRACK, {ATTR_ENTITY_ID: MEDIA_PLAYER}, blocking=True
+    )
+    mock_client.async_skip_next.assert_awaited_once()
+
+
+async def test_play_when_stopped_starts_front_playlist(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """Play with nothing on air starts the front playlist."""
+    mock_client.async_get_playing.return_value = dict(STOPPED)
+    await _setup(hass, mock_config_entry)
+    await hass.services.async_call(
+        MP_DOMAIN, SERVICE_MEDIA_PLAY, {ATTR_ENTITY_ID: MEDIA_PLAYER}, blocking=True
+    )
+    mock_client.async_play.assert_awaited_once()
 
 
 @pytest.mark.parametrize(
     ("side_effect", "message_key"),
     [
-        (OnTheAirVideoError("HTTP 409"), "command_refused"),
+        (OnTheAirVideoError("refused"), "command_refused"),
         (OnTheAirVideoConnectionError("gone"), "command_unreachable"),
+        (OnTheAirVideoPermissionError("level 1"), "permission"),
     ],
 )
 async def test_refused_command_is_a_clean_error(
@@ -165,24 +266,58 @@ async def test_refused_command_is_a_clean_error(
 ) -> None:
     """A refused command shows a translated error instead of a traceback."""
     await _setup(hass, mock_config_entry)
-    mock_client.async_play.side_effect = side_effect
+    mock_client.async_pause.side_effect = side_effect
 
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
-            MP_DOMAIN, SERVICE_MEDIA_PLAY, {ATTR_ENTITY_ID: MEDIA_PLAYER}, blocking=True
+            MP_DOMAIN, SERVICE_MEDIA_PAUSE, {ATTR_ENTITY_ID: MEDIA_PLAYER}, blocking=True
         )
     assert err.value.translation_key == message_key
 
 
-async def test_skip_to_next_live_button(
+async def test_buttons(
     hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
 ) -> None:
-    """The button skips to the next live item only."""
+    """Cue trigger presses the space bar; skip to next live only leaves a live."""
     await _setup(hass, mock_config_entry)
+    await hass.services.async_call(
+        BUTTON_DOMAIN, SERVICE_PRESS, {ATTR_ENTITY_ID: CUE_BUTTON}, blocking=True
+    )
+    mock_client.async_cue_trigger.assert_awaited_once()
+
     await hass.services.async_call(
         BUTTON_DOMAIN, SERVICE_PRESS, {ATTR_ENTITY_ID: NEXT_LIVE_BUTTON}, blocking=True
     )
     mock_client.async_skip_next.assert_awaited_once_with(live_only=True)
+
+
+async def test_time_markers_switch(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """The switch shows the real state and switches all playlists."""
+    await _setup(hass, mock_config_entry)
+    assert hass.states.get(TIME_MARKERS).state == STATE_ON
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: TIME_MARKERS}, blocking=True
+    )
+    mock_client.async_set_clocked_items.assert_awaited_once_with(False)
+
+
+async def test_retired_buttons_are_removed(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """The time marker buttons of 1.0 make way for the switch."""
+    mock_config_entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    old = registry.async_get_or_create(
+        "button",
+        DOMAIN,
+        f"{mock_config_entry.entry_id}_enable_time_markers",
+        config_entry=mock_config_entry,
+    )
+    await _setup(hass, mock_config_entry)
+    assert registry.async_get(old.entity_id) is None
 
 
 async def test_output_preview_camera(
@@ -236,12 +371,11 @@ async def test_websocket_listener_started_when_enabled(
 async def test_diagnostics_scrub_paths_and_secrets(
     hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Diagnostics keep the payload shape but not paths, URLs or credentials."""
-    mock_client.async_get_current_item.return_value = {
-        "name": "Opening titles",
-        "url": "/Volumes/Media/Promo/opening.mov",
-        "source": "file:///Volumes/Media/Promo/opening.mov",
-        "elapsed_time_timecode": "00:00:12:10",
+    """Diagnostics keep the payload shape but not paths, names of the Mac or credentials."""
+    mock_client.async_get_playing.return_value = {
+        **mock_client.async_get_playing.return_value,
+        "item_path": "/Volumes/Media/Promo/opening.mov",
+        "item_media_url": "file:///Volumes/Media/Promo/opening.mov",
     }
     mock_config_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
@@ -255,6 +389,7 @@ async def test_diagnostics_scrub_paths_and_secrets(
     assert "/Volumes" not in dumped
     assert "secret" not in dumped
     assert "operator" not in dumped
+    assert "Playout Mac" not in dumped
     assert "192.168.1.50" not in dumped
-    assert diagnostics["raw"]["current_item"]["name"] == "Opening titles"
-    assert diagnostics["parsed"]["title"] == "Opening titles"
+    assert diagnostics["raw"]["playback"]["item_display_name"] == "Opening titles"
+    assert diagnostics["parsed"]["playlist_info"]["chain"] is True

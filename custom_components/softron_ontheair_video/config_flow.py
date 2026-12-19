@@ -161,17 +161,27 @@ class OnTheAirVideoConfigFlow(ConfigFlow, domain=DOMAIN):
     # -- discovery -----------------------------------------------------
 
     async def async_step_zeroconf(self, discovery_info: ZeroconfServiceInfo) -> ConfigFlowResult:
-        """Handle an instance announced over Bonjour."""
-        if discovery_info.ip_address.version != 4:
+        """Handle an instance announced over Bonjour.
+
+        OnTheAir Video announces itself as ``_ontheairvideo_http._tcp`` under
+        its "Server Name", with an IPv4 and an IPv6 link-local address; the
+        IPv4 address is used, like when adding it by hand.
+        """
+        ipv4 = [
+            address
+            for address in (discovery_info.ip_addresses or [discovery_info.ip_address])
+            if address.version == 4 and not address.is_link_local
+        ]
+        if not ipv4:
             return self.async_abort(reason="not_ipv4_address")
 
-        host = str(discovery_info.ip_address)
+        host = str(ipv4[0])
         port = discovery_info.port or DEFAULT_PORT
         await self.async_set_unique_id(f"{host}:{port}")
         self._abort_if_unique_id_configured()
 
-        # The Bonjour filter is a name pattern only; confirm that this really
-        # is OnTheAir Video before the user ever sees a discovery card.
+        # Confirm that this really is OnTheAir Video (GET /info) before the
+        # user ever sees a discovery card.
         client = OnTheAirVideoClient(
             session=async_get_clientsession(self.hass), host=host, port=port
         )

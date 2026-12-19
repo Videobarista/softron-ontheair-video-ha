@@ -36,23 +36,30 @@ from a dashboard, a phone, a wall tablet or an automation.
 - 🎬 **Skip to the next live** with one button, for shows that switch between playlists and live sources
 - ⚡ **Instant**: push updates over OnTheAir Video's WebSocket, with polling as a safety net
 - 💤 **Calm when it is off**: OnTheAir Video quit, or the Mac asleep? The player simply shows *off* and picks up again as soon as the software runs
-- 🔍 **Finds it for you**: discovery on the local network, verified before you ever see it
+- 🔁 **Playlist at a glance**: loop, chain and cue mode of the playlist on air, a time markers switch and a cue trigger button
+- 🔍 **Finds it for you**: OnTheAir Video announces itself on the network and shows up under Devices & services
 
 ## What you get
 
 | Entity | What it shows |
 |---|---|
-| **Media player** | Playing / paused / idle / off, the clip on air, its playlist, position and duration, the output as artwork; play, pause, stop, next and previous |
+| **Media player** | Playing / paused / idle / off, the clip on air, its playlist, position and duration, the output as artwork; play (resumes a paused clip), pause, stop, next and previous |
 | **On air** | On while a clip plays out |
+| **Loop**, **Chain**, **Cue mode** | The settings of the playlist on air (or the front playlist when nothing plays); *Shuffle* is disabled by default |
+| **Time markers** (switch) | Clocked items on or off on all playlists, with the real state (OnTheAir Video 4.5.7 and newer) |
+| **Cue trigger (space bar)** | Button: does what the space bar does on the playout Mac — in cue mode it starts the cued clip |
+| **Skip to next live** | Button: leaves a live item; does nothing when no live item is playing |
 | **Output preview** (camera) | Still frames of the video output, fetched only while you look |
-| **Current clip**, **Playlist**, **Next clip**, **Playback status** | Text sensors |
-| **Clip ends** | Timestamp: renders as a live countdown |
+| **Current clip**, **Next clip**, **Playlist**, **Playback status** | Text sensors; the next clip is read from the playlist (comments and disabled clips skipped, "Play next" respected) |
+| **Clip ends**, **Playlist ends** | Timestamps: they render as live countdowns |
 | **Clip duration** | Seconds, with the `HH:MM:SS` timecode as an attribute |
-| **Skip to next live** | Button |
 | *Next live*, *Next live starts* | Disabled by default: the next live item and when it starts |
-| *Elapsed*, *Remaining* | Disabled by default: they change every second (see [Keeping the database small](#keeping-the-database-small)) |
-| *Enable / Disable time markers* | Disabled by default: clocked items on or off on all playlists (OnTheAir Video 4.5.7 and newer) |
+| *Timecode*, *Elapsed*, *Remaining* | Disabled by default: the running clock of the clip (`HH:MM:SS:FF`, seconds); see [Keeping the database small](#keeping-the-database-small) |
 | **Update mode**, **Address**, *Frame rate* | Diagnostics |
+
+The device shows the OnTheAir Video version and build.
+
+<sub>Loop, chain and cue mode are shown, not switched: OnTheAir Video's API only changes them by sending a playlist back in full, which on a playlist that is on air could change its clips.</sub>
 
 ## Dashboard ideas
 
@@ -71,8 +78,18 @@ cards:
     entities:
       - entity: sensor.ontheair_video_clip_ends
         format: relative
+      - entity: sensor.ontheair_video_playlist_ends
+        format: relative
       - sensor.ontheair_video_next_clip
       - sensor.ontheair_video_playlist
+  - type: glance
+    entities:
+      - binary_sensor.ontheair_video_loop
+      - binary_sensor.ontheair_video_chain
+      - binary_sensor.ontheair_video_cue_mode
+      - switch.ontheair_video_time_markers
+  - type: button
+    entity: button.ontheair_video_cue_trigger_space_bar
   - type: picture-entity
     entity: camera.ontheair_video_output_preview
     show_state: false
@@ -145,30 +162,34 @@ not report one, the fallback from the options is used (25 fps by default).
 
 ## Tested on
 
-The REST endpoints and field names follow Softron's API documentation, the
-OnTheAir Video 4.2–4.5.7 release notes and Softron's own sample web pages
-(`/playback/playing`, `item_display_name`, `item_remaining`, `/playlists`,
-`/playback/thumbnail`). Field names are matched against a list of known
-aliases, so renamed fields in other versions keep working. The test suite runs
-against Home Assistant 2026.2 and 2026.10, hassfest of 2026.12 passes, and the
-integration was run end to end on Home Assistant 2026.12 against a stand-in
-OnTheAir Video server (push, commands, preview, quitting and restarting).
+Built on Softron's REST API documentation (the `api.html` an OnTheAir Video
+instance serves) and the messages of a real OnTheAir Video 4.5 instance. The
+test suite runs against Home Assistant 2026.2 and 2026.10, hassfest of 2026.12
+passes, and the integration was run end to end on Home Assistant 2026.12
+against a stand-in OnTheAir Video (push, commands, preview, quitting and
+restarting).
 
 <sub>If a value stays empty on your version, download the diagnostics of the
 device (paths, URLs and credentials are removed from it) and open an issue.</sub>
 
 ## Keeping the database small
 
-Playout clocks change every frame. This integration keeps that out of the
-recorder: the media player's position is only re-anchored on a seek, pause or
-new clip (the frontend moves the progress bar by itself), *Clip ends* is a
-stable timestamp, and the per-second *Elapsed* and *Remaining* sensors are
-disabled by default. If you enable them, consider excluding them:
+Playout clocks change every frame, and OnTheAir Video pushes them about 25
+times a second. This integration keeps all of that out of Home Assistant:
+
+- the media player's position is only re-anchored on a seek, pause or new clip (the frontend moves the progress bar by itself);
+- *Clip ends* and *Playlist ends* are timestamps that stay put while the clip plays;
+- clock-only messages are not passed on at all, unless you enable *Timecode*, *Elapsed* or *Remaining* — then at most once a second.
+
+Result: a playing clip writes **no** state changes until something really
+changes (a new clip, pause, stop). If you enable a clock sensor, consider
+keeping it out of the history:
 
 ```yaml
 recorder:
   exclude:
     entity_globs:
+      - "sensor.ontheair_video_timecode"
       - "sensor.ontheair_video_elapsed"
       - "sensor.ontheair_video_remaining"
 ```
@@ -176,8 +197,9 @@ recorder:
 <details>
 <summary><b>How it works</b></summary>
 
-- **Push first, polling as a safety net.** The integration listens on OnTheAir Video's WebSocket (`/playback`, protocol `playback_update_v1`). While messages arrive, polling drops to a 30 s heartbeat; when push goes quiet or is not offered, polling takes over at full speed. Clock-only messages are bundled to at most one update per second.
+- **Push first, polling as a safety net.** The integration listens on OnTheAir Video's WebSocket (`/playback`, protocol `playback_update_v1`). While messages stream in they are the truth and polling drops to a 30 s heartbeat that only fills in what push does not carry (playlist name, playlist end, next live); when push goes quiet, polling takes over at full speed. Right after a command the next poll shows its effect at once.
 - **Off is normal.** OnTheAir Video is software that gets quit and runs on a Mac that sleeps. Setup never fails because of that: the media player shows *off*, the rest is unavailable, and it reconnects on its own.
+- **Login.** With *Require Authentication* on in OnTheAir Video, the integration logs in with `PUT /authorize` and uses the token it gets; after a restart of OnTheAir Video it logs in again by itself. Without authentication the password is never sent. To control playback the user needs the level *Modify And Control Playlists*.
 - **Refused password.** Home Assistant asks for new credentials (re-authentication), the rest of your setup is untouched.
 - **New address.** Use *Reconfigure* on the entry to change host, port or HTTPS settings.
 - **Commands it refuses** show a short message in the frontend instead of an error in the log.
@@ -195,10 +217,10 @@ internet.
 
 What the integration adds on top:
 - **Local only, enforced**: addresses outside your local network are refused when you set it up (VPN overlays like Tailscale count as local).
-- **No redirects**: a redirect is refused instead of followed, so credentials can never be passed on to another host.
+- **Login token, not passwords**: the password only goes to `/authorize`, and only when OnTheAir Video asks for a login; redirects are refused, so the token can never travel to another host.
 - **Untrusted responses**: every response is read with a size limit (2 MB for data, 8 MB for images, 1 MB per WebSocket message), texts are cleaned and capped, timecode is range-checked, and only real images are used as artwork.
 - **Certificates checked**: with HTTPS, certificates are verified unless you explicitly allow a self-signed one.
-- **Clean diagnostics**: the address, credentials and every file path or URL (which reveal folder names on the playout Mac) are removed.
+- **Clean diagnostics**: the address, credentials, the computer name and every file path or URL (which reveal folder names on the playout Mac) are removed.
 - **Signed releases**: every release gets a zip with signed SLSA provenance, built by GitHub Actions. Ruff with the Bandit rules, CodeQL and OpenSSF Scorecard run on every change.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).

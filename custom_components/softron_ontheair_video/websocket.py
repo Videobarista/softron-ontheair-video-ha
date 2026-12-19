@@ -1,8 +1,9 @@
 """WebSocket push updates for Softron OnTheAir Video.
 
 Softron documents a WebSocket on the ``/playback`` path of the REST API port,
-with the subprotocol ``playback_update_v1``. The application only sends messages to clients that
-announce a protocol it knows.
+with the subprotocol ``playback_update_v1``. The application only sends
+messages to clients that announce a protocol it knows. With authentication
+enabled, the login token goes into the query string, as for every request.
 
 Push is an accelerator, never a dependency: polling keeps running as a slow
 heartbeat while push works, and returns to full speed the moment push stops.
@@ -20,6 +21,7 @@ import aiohttp
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .api import OnTheAirVideoAuthError, OnTheAirVideoError
 from .const import MAX_WS_MESSAGE_BYTES, WS_FAILURE_LIMIT, WS_PATH, WS_PROTOCOL
 
 if TYPE_CHECKING:
@@ -27,9 +29,10 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-# Push is considered stale when nothing arrives for this long; polling then
-# takes over again until the next message.
-_SILENCE_TIMEOUT = 15
+# OnTheAir Video sends timing messages many times a second while it plays and
+# goes quiet when it stops. After this much silence polling takes over again
+# (and shows the stop) until the next message.
+_SILENCE_TIMEOUT = 5
 _BACKOFF = (5, 10, 20, 40, 60)
 _WRAPPER_KEYS = ("data", "info", "payload", "params", "message")
 
@@ -44,16 +47,18 @@ class OnTheAirVideoWebSocket:
         self._client = coordinator.client
         self._failures = 0
         self._ever_received = False
+        self._login_first = False
 
     @property
     def url(self) -> str:
-        """Return the WebSocket URL."""
+        """Return the WebSocket URL (without the token)."""
         return f"{self._client.websocket_url}{WS_PATH}"
 
     async def run(self) -> None:
         """Connect, listen and reconnect until cancelled."""
         session = async_get_clientsession(self._hass)
         attempt = 0
+        auth_retried = False
         try:
             while True:
                 if not self._ever_received and self._failures >= WS_FAILURE_LIMIT:
@@ -67,13 +72,24 @@ class OnTheAirVideoWebSocket:
                 try:
                     await self._listen(session)
                     attempt = 0
+                    auth_retried = False
                 except aiohttp.WSServerHandshakeError as err:
                     self._failures += 1
                     if err.status in (401, 403):
-                        _LOGGER.debug("WebSocket refused the credentials; polling only")
+                        if self._client.has_credentials and not auth_retried:
+                            # No token yet, or it expired (OnTheAir Video was
+                            # restarted): log in and connect again.
+                            auth_retried = True
+                            self._login_first = True
+                            continue
+                        _LOGGER.debug("WebSocket refused the login; polling only")
                         return
                     _LOGGER.debug("WebSocket handshake failed: HTTP %s", err.status)
-                except (aiohttp.ClientError, TimeoutError) as err:
+                except OnTheAirVideoAuthError:
+                    # Polling raises the re-authentication prompt; push just stops.
+                    _LOGGER.debug("Login for push updates refused; polling only")
+                    return
+                except (aiohttp.ClientError, TimeoutError, OnTheAirVideoError) as err:
                     self._failures += 1
                     _LOGGER.debug("WebSocket connection lost: %s", type(err).__name__)
 
@@ -88,10 +104,14 @@ class OnTheAirVideoWebSocket:
 
     async def _listen(self, session: aiohttp.ClientSession) -> None:
         """Hold one connection until it closes."""
+        if self._login_first:
+            self._login_first = False
+            await self._client.async_login()
+        params = self._client.token_params()
         async with session.ws_connect(
             self.url,
+            params=params or None,
             protocols=(WS_PROTOCOL,),
-            headers=self._client.headers,
             ssl=self._client.ssl_option,
             heartbeat=30,
             max_msg_size=MAX_WS_MESSAGE_BYTES,

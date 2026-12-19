@@ -1,7 +1,7 @@
 """API client tests against a real local HTTP server.
 
-These run the real aiohttp stack, so redirect handling, size limits and verb
-fallback behave exactly as they would against OnTheAir Video.
+These run the real aiohttp stack, so redirect handling, size limits and the
+token login behave exactly as they would against OnTheAir Video.
 """
 
 from __future__ import annotations
@@ -18,17 +18,22 @@ from custom_components.softron_ontheair_video.api import (
     OnTheAirVideoClient,
     OnTheAirVideoConnectionError,
     OnTheAirVideoError,
+    OnTheAirVideoPermissionError,
     async_is_local_host,
 )
-from custom_components.softron_ontheair_video.const import MAX_IMAGE_BYTES, MAX_JSON_BYTES
+from custom_components.softron_ontheair_video.const import (
+    MAX_IMAGE_BYTES,
+    MAX_JSON_BYTES,
+    MAX_PLAYLIST_ITEMS,
+)
+
+Handler = Callable[[web.Request], web.StreamResponse]
+OK = {"success": True}
 
 
 @pytest.fixture(autouse=True)
 def _allow_local_sockets(socket_enabled: None) -> None:
     """Allow real sockets for the local test server; connects stay limited to 127.0.0.1."""
-
-
-Handler = Callable[[web.Request], web.StreamResponse]
 
 
 @pytest.fixture
@@ -47,7 +52,7 @@ async def _client(
 
     def track(handler: Handler) -> Handler:
         async def wrapped(request: web.Request) -> web.StreamResponse:
-            hits.append(f"{request.method} {request.path}")
+            hits.append(f"{request.method} {request.path_qs}")
             return await handler(request)
 
         return wrapped
@@ -60,99 +65,256 @@ async def _client(
     return client, server, hits
 
 
-async def test_playback_json(session: ClientSession) -> None:
-    """A normal status call returns the decoded object."""
+def _status(code: int) -> Handler:
+    async def handler(_: web.Request) -> web.Response:
+        return web.Response(status=code)
 
-    async def playback(_: web.Request) -> web.Response:
-        return web.json_response({"status": "playing"})
+    return handler
 
-    client, server, _ = await _client(session, {("GET", "/playback"): playback})
+
+async def _html(_: web.Request) -> web.Response:
+    return web.Response(text="x", content_type="text/html")
+
+
+def _json(body: object) -> Handler:
+    async def handler(_: web.Request) -> web.Response:
+        return web.json_response(body)
+
+    return handler
+
+
+async def test_playing_status(session: ClientSession) -> None:
+    """GET /playback/playing is the playback status."""
+    client, server, _ = await _client(
+        session, {("GET", "/playback/playing"): _json({"playback_status": "Playing"})}
+    )
     try:
-        assert await client.async_get_playback() == {"status": "playing"}
+        assert (await client.async_get_playing())["playback_status"] == "Playing"
     finally:
         await server.close()
 
 
-async def test_playing_endpoint(session: ClientSession) -> None:
-    """The /playback/playing endpoint from Softron's sample page is used."""
-
-    async def playing(_: web.Request) -> web.Response:
-        return web.json_response({"item_display_name": "Promo", "item_remaining": 12.5})
-
-    client, server, _ = await _client(session, {("GET", "/playback/playing"): playing})
+async def test_commands_are_get_and_check_success(session: ClientSession) -> None:
+    """Controls are GET requests; success false is a refusal with its reason."""
+    client, server, hits = await _client(
+        session,
+        {
+            ("GET", "/playback/resume"): _json(OK),
+            ("GET", "/playback/cue_trigger"): _json(OK),
+            ("GET", "/playback/stop"): _json({"success": False, "error": "Nothing is playing"}),
+        },
+    )
     try:
-        assert (await client.async_get_playing())["item_remaining"] == 12.5
+        await client.async_resume()
+        await client.async_cue_trigger()
+        with pytest.raises(OnTheAirVideoError, match="Nothing is playing"):
+            await client.async_stop()
+        assert hits == [
+            "GET /playback/resume",
+            "GET /playback/cue_trigger",
+            "GET /playback/stop",
+        ]
+    finally:
+        await server.close()
+
+
+async def test_skip_next_live_only(session: ClientSession) -> None:
+    """Skip to next live uses the documented live_only parameter."""
+    client, server, hits = await _client(session, {("GET", "/playback/skip_next"): _json(OK)})
+    try:
+        await client.async_skip_next(live_only=True)
+        assert hits == ["GET /playback/skip_next?live_only=1"]
+    finally:
+        await server.close()
+
+
+async def test_playlist_and_items(session: ClientSession) -> None:
+    """Playlists are addressed by unique id, safely encoded."""
+    client, server, hits = await _client(
+        session,
+        {
+            ("GET", "/playlists/{n}"): _json({"unique_id": "A B", "loop": True}),
+            ("GET", "/playlists/{n}/items"): _json([{"unique_id": "1"}, "junk"]),
+        },
+    )
+    try:
+        assert (await client.async_get_playlist("A B"))["loop"] is True
+        assert await client.async_get_playlist_items("A B") == [{"unique_id": "1"}]
+        assert hits == ["GET /playlists/A%20B", "GET /playlists/A%20B/items"]
+    finally:
+        await server.close()
+
+
+async def test_playlist_items_are_capped(session: ClientSession) -> None:
+    """An absurd number of items is cut down."""
+    body = json.dumps([{"unique_id": str(i)} for i in range(MAX_PLAYLIST_ITEMS + 500)])
+
+    async def many(_: web.Request) -> web.Response:
+        return web.Response(text=body, content_type="application/json")
+
+    client, server, _ = await _client(session, {("GET", "/playlists/{n}/items"): many})
+    try:
+        assert len(await client.async_get_playlist_items("PL")) == MAX_PLAYLIST_ITEMS
+    finally:
+        await server.close()
+
+
+async def test_no_login_when_not_required(session: ClientSession) -> None:
+    """An instance without authentication never sees the password."""
+    client, server, hits = await _client(
+        session,
+        {("GET", "/playback/playing"): _json({"is_playing": False})},
+        username="operator",
+        password="secret",
+    )
+    try:
+        await client.async_get_playing()
+        assert hits == ["GET /playback/playing"]
+    finally:
+        await server.close()
+
+
+async def test_token_login(session: ClientSession) -> None:
+    """A 403 leads to PUT /authorize; the token then rides along in the query."""
+    logins: list[dict] = []
+
+    async def authorize(request: web.Request) -> web.Response:
+        logins.append(await request.json())
+        return web.json_response({"token": "T0K3N", "level": 3})
+
+    async def playing(request: web.Request) -> web.Response:
+        if request.query.get("token") != "T0K3N":
+            return web.Response(status=403)
+        return web.json_response({"is_playing": True})
+
+    client, server, hits = await _client(
+        session,
+        {("PUT", "/authorize"): authorize, ("GET", "/playback/playing"): playing},
+        username="operator",
+        password="secret",
+    )
+    try:
+        assert (await client.async_get_playing())["is_playing"] is True
+        assert logins == [{"username": "operator", "password": "secret"}]
+        assert client.access_level == 3
+        # The second request reuses the token without a new login.
+        await client.async_get_playing()
+        assert hits == [
+            "GET /playback/playing",
+            "PUT /authorize",
+            "GET /playback/playing?token=T0K3N",
+            "GET /playback/playing?token=T0K3N",
+        ]
+    finally:
+        await server.close()
+
+
+async def test_token_renewed_after_restart(session: ClientSession) -> None:
+    """After OnTheAir Video restarts, its old token gets a 401 and is renewed once."""
+    issued = iter(["FIRST", "SECOND"])
+    valid: set[str] = set()
+
+    async def authorize(_: web.Request) -> web.Response:
+        token = next(issued)
+        valid.add(token)
+        return web.json_response({"token": token, "level": 4})
+
+    async def playing(request: web.Request) -> web.Response:
+        token = request.query.get("token")
+        if token is None:
+            return web.Response(status=403)
+        if token not in valid:
+            return web.Response(status=401)
+        return web.json_response({"is_playing": False})
+
+    client, server, hits = await _client(
+        session,
+        {("PUT", "/authorize"): authorize, ("GET", "/playback/playing"): playing},
+        username="operator",
+        password="secret",
+    )
+    try:
+        await client.async_get_playing()
+        valid.clear()  # OnTheAir Video was restarted: every token is gone.
+        await client.async_get_playing()
+        assert hits[-3:] == [
+            "GET /playback/playing?token=FIRST",
+            "PUT /authorize",
+            "GET /playback/playing?token=SECOND",
+        ]
+    finally:
+        await server.close()
+
+
+async def test_wrong_password(session: ClientSession) -> None:
+    """A login without token is an auth error (re-authentication prompt)."""
+    client, server, _ = await _client(
+        session,
+        {
+            ("PUT", "/authorize"): _json({"error": "Wrong password", "level": 0}),
+            ("GET", "/playback/playing"): _status(403),
+        },
+        username="operator",
+        password="wrong",
+    )
+    try:
+        with pytest.raises(OnTheAirVideoAuthError):
+            await client.async_get_playing()
+    finally:
+        await server.close()
+
+
+async def test_login_required_without_credentials(session: ClientSession) -> None:
+    """An instance that requires a login, without credentials configured."""
+
+    async def forbidden(_: web.Request) -> web.Response:
+        return web.Response(status=403)
+
+    client, server, hits = await _client(session, {("GET", "/playback/playing"): forbidden})
+    try:
+        with pytest.raises(OnTheAirVideoAuthError):
+            await client.async_get_playing()
+        assert "PUT /authorize" not in hits
+    finally:
+        await server.close()
+
+
+async def test_insufficient_access_level(session: ClientSession) -> None:
+    """Logged in as a read-only user, a command is a permission error."""
+
+    async def authorize(_: web.Request) -> web.Response:
+        return web.json_response({"token": "RO", "level": 1})
+
+    async def play(_: web.Request) -> web.Response:
+        return web.Response(status=403)
+
+    client, server, _ = await _client(
+        session,
+        {("PUT", "/authorize"): authorize, ("GET", "/playback/play"): play},
+        username="viewer",
+        password="x",
+    )
+    try:
+        with pytest.raises(OnTheAirVideoPermissionError):
+            await client.async_play()
     finally:
         await server.close()
 
 
 async def test_redirect_is_never_followed(session: ClientSession) -> None:
-    """A redirect would leak Basic auth to another host, so it is refused."""
+    """A redirect would carry the token to another place, so it is refused."""
 
     async def redirect(_: web.Request) -> web.Response:
         raise web.HTTPFound("/elsewhere")
 
-    async def elsewhere(_: web.Request) -> web.Response:
-        return web.json_response({"leaked": True})
-
     client, server, hits = await _client(
         session,
-        {("GET", "/playback"): redirect, ("GET", "/elsewhere"): elsewhere},
-        username="operator",
-        password="secret",
+        {("GET", "/playback/playing"): redirect, ("GET", "/elsewhere"): _json({"leak": 1})},
     )
     try:
         with pytest.raises(OnTheAirVideoError, match="redirect"):
-            await client.async_get_playback()
-        assert "GET /elsewhere" not in hits
-    finally:
-        await server.close()
-
-
-async def test_credentials_sent_as_basic_auth(session: ClientSession) -> None:
-    """Credentials go out as a standard Basic Authorization header."""
-    seen: list[str] = []
-
-    async def playback(request: web.Request) -> web.Response:
-        seen.append(request.headers.get("Authorization", ""))
-        return web.json_response({"status": "stopped"})
-
-    client, server, _ = await _client(
-        session, {("GET", "/playback"): playback}, username="operator", password="sécret"
-    )
-    try:
-        await client.async_get_playback()
-        assert seen == ["Basic b3BlcmF0b3I6c8OpY3JldA=="]
-    finally:
-        await server.close()
-
-
-async def test_no_credentials_no_header(session: ClientSession) -> None:
-    """Without a username nothing is sent."""
-    seen: list[str | None] = []
-
-    async def playback(request: web.Request) -> web.Response:
-        seen.append(request.headers.get("Authorization"))
-        return web.json_response({})
-
-    client, server, _ = await _client(session, {("GET", "/playback"): playback})
-    try:
-        await client.async_get_playback()
-        assert seen == [None]
-    finally:
-        await server.close()
-
-
-async def test_refused_credentials(session: ClientSession) -> None:
-    """HTTP 401 becomes an auth error (and so a re-authentication prompt)."""
-
-    async def denied(_: web.Request) -> web.Response:
-        return web.Response(status=401)
-
-    client, server, _ = await _client(session, {("GET", "/playback"): denied})
-    try:
-        with pytest.raises(OnTheAirVideoAuthError):
-            await client.async_get_playback()
+            await client.async_get_playing()
+        assert not any("elsewhere" in hit for hit in hits)
     finally:
         await server.close()
 
@@ -160,10 +322,10 @@ async def test_refused_credentials(session: ClientSession) -> None:
 async def test_oversized_json_is_refused(session: ClientSession) -> None:
     """A response larger than the limit is never loaded into memory."""
 
-    async def huge(_: web.Request) -> web.StreamResponse:
+    async def huge(request: web.Request) -> web.StreamResponse:
         response = web.StreamResponse()
         response.content_type = "application/json"
-        await response.prepare(_)
+        await response.prepare(request)
         chunk = b" " * 65536
         sent = 0
         while sent <= MAX_JSON_BYTES:
@@ -171,10 +333,10 @@ async def test_oversized_json_is_refused(session: ClientSession) -> None:
             sent += len(chunk)
         return response
 
-    client, server, _ = await _client(session, {("GET", "/playback"): huge})
+    client, server, _ = await _client(session, {("GET", "/playback/playing"): huge})
     try:
         with pytest.raises(OnTheAirVideoError, match="limit"):
-            await client.async_get_playback()
+            await client.async_get_playing()
     finally:
         await server.close()
 
@@ -199,43 +361,16 @@ async def test_invalid_json(session: ClientSession) -> None:
     async def html(_: web.Request) -> web.Response:
         return web.Response(text="<html>", content_type="text/html")
 
-    client, server, _ = await _client(session, {("GET", "/playback"): html})
+    client, server, _ = await _client(session, {("GET", "/playback/playing"): html})
     try:
         with pytest.raises(OnTheAirVideoError, match="Invalid JSON"):
-            await client.async_get_playback()
+            await client.async_get_playing()
     finally:
         await server.close()
 
 
-async def test_playback_must_be_an_object(session: ClientSession) -> None:
-    """A JSON array where an object belongs is refused."""
-
-    async def array(_: web.Request) -> web.Response:
-        return web.json_response([1, 2, 3])
-
-    client, server, _ = await _client(session, {("GET", "/playback"): array})
-    try:
-        with pytest.raises(OnTheAirVideoError):
-            await client.async_get_playback()
-    finally:
-        await server.close()
-
-
-async def test_thumbnail_requires_an_image(session: ClientSession) -> None:
-    """Only real image content is used as artwork."""
-
-    async def page(_: web.Request) -> web.Response:
-        return web.Response(text="<html>", content_type="text/html")
-
-    client, server, _ = await _client(session, {("GET", "/playback/thumbnail"): page})
-    try:
-        assert await client.async_get_thumbnail() is None
-    finally:
-        await server.close()
-
-
-async def test_thumbnail_ok_and_cache_busted(session: ClientSession) -> None:
-    """A JPEG is returned, requested with a timestamp like Softron's page."""
+async def test_thumbnail(session: ClientSession) -> None:
+    """A JPEG is returned with a cache-busting timestamp; other content is ignored."""
     seen: list[str] = []
 
     async def jpeg(request: web.Request) -> web.Response:
@@ -249,71 +384,30 @@ async def test_thumbnail_ok_and_cache_busted(session: ClientSession) -> None:
     finally:
         await server.close()
 
+    client, server, hits = await _client(session, {("GET", "/playback/thumbnail"): _html})
+    try:
+        # Answered with 200, but HTML instead of an image: not used as artwork.
+        assert await client.async_get_thumbnail() is None
+        assert len(hits) == 1
+    finally:
+        await server.close()
 
-async def test_command_verb_fallback_is_cached(session: ClientSession) -> None:
-    """When GET is not allowed, PUT is tried, and remembered."""
 
-    async def not_allowed(_: web.Request) -> web.Response:
-        return web.Response(status=405)
-
-    async def accepted(_: web.Request) -> web.Response:
-        return web.Response(status=200)
-
-    client, server, hits = await _client(
-        session,
-        {("GET", "/playback/play"): not_allowed, ("PUT", "/playback/play"): accepted},
+async def test_probe(session: ClientSession) -> None:
+    """Discovery only accepts an address that answers /info as OnTheAir Video."""
+    client, server, _ = await _client(
+        session, {("GET", "/info"): _json({"application_name": "OnTheAir Video"})}
     )
     try:
-        await client.async_play()
-        await client.async_play()
-        assert hits == ["GET /playback/play", "PUT /playback/play", "PUT /playback/play"]
+        assert await client.async_probe() is True
     finally:
         await server.close()
 
-
-async def test_command_rejection_does_not_try_other_verbs(session: ClientSession) -> None:
-    """A real refusal (not a missing verb) stops immediately."""
-
-    async def conflict(_: web.Request) -> web.Response:
-        return web.Response(status=409)
-
-    client, server, hits = await _client(session, {("GET", "/playback/stop"): conflict})
+    client, server, _ = await _client(
+        session, {("GET", "/info"): _json({"application_name": "Something else"})}
+    )
     try:
-        with pytest.raises(OnTheAirVideoError, match="409"):
-            await client.async_stop()
-        assert hits == ["GET /playback/stop"]
-    finally:
-        await server.close()
-
-
-async def test_skip_next_live_only(session: ClientSession) -> None:
-    """Skip to next live uses Softron's documented live_only parameter."""
-    queries: list[str] = []
-
-    async def skip(request: web.Request) -> web.Response:
-        queries.append(request.query.get("live_only", ""))
-        return web.Response(status=200)
-
-    client, server, _ = await _client(session, {("GET", "/playback/skip_next"): skip})
-    try:
-        await client.async_skip_next(live_only=True)
-        assert queries == ["1"]
-    finally:
-        await server.close()
-
-
-async def test_playlists_are_capped(session: ClientSession) -> None:
-    """An absurd number of playlists is cut down."""
-
-    async def many(_: web.Request) -> web.Response:
-        return web.Response(
-            text=json.dumps([{"unique_id": str(i), "name": f"P{i}"} for i in range(5000)]),
-            content_type="application/json",
-        )
-
-    client, server, _ = await _client(session, {("GET", "/playlists"): many})
-    try:
-        assert len(await client.async_get_playlists()) == 200
+        assert await client.async_probe() is False
     finally:
         await server.close()
 
@@ -327,7 +421,7 @@ async def test_unreachable(session: ClientSession) -> None:
 
     client = OnTheAirVideoClient(session, "127.0.0.1", port, timeout=2)
     with pytest.raises(OnTheAirVideoConnectionError):
-        await client.async_get_playback()
+        await client.async_get_playing()
     assert await client.async_probe() is False
 
 

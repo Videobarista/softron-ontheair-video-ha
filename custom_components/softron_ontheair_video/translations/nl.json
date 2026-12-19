@@ -18,7 +18,7 @@
           "host": "IP-adres of hostnaam van de Mac met OnTheAir Video.",
           "port": "8081 voor OnTheAir Video 1, 8082 voor instantie 2, enzovoort.",
           "name": "Naam van het apparaat in Home Assistant.",
-          "username": "Alleen nodig als authenticatie aanstaat in OnTheAir Video.",
+          "username": "Alleen als Require Authentication aanstaat in de HTTP Server-instellingen van OnTheAir Video. Om te bedienen heeft de gebruiker het niveau Modify And Control Playlists nodig.",
           "password": "Alleen nodig als authenticatie aanstaat in OnTheAir Video.",
           "use_https": "Alleen als er een TLS-certificaat in OnTheAir Video staat.",
           "verify_ssl": "Uitzetten bij een zelfondertekend certificaat."
@@ -104,17 +104,26 @@
     "binary_sensor": {
       "on_air": {
         "name": "On air"
+      },
+      "loop": {
+        "name": "Loop"
+      },
+      "chain": {
+        "name": "Chain"
+      },
+      "cue_mode": {
+        "name": "Cue-modus"
+      },
+      "shuffle": {
+        "name": "Shuffle"
       }
     },
     "button": {
+      "cue_trigger": {
+        "name": "Cue trigger (spatiebalk)"
+      },
       "skip_to_next_live": {
         "name": "Naar volgende live"
-      },
-      "enable_time_markers": {
-        "name": "Tijdmarkeringen aan"
-      },
-      "disable_time_markers": {
-        "name": "Tijdmarkeringen uit"
       }
     },
     "camera": {
@@ -123,23 +132,26 @@
       }
     },
     "sensor": {
-      "status": {
-        "name": "Afspeelstatus"
-      },
-      "current_clip": {
-        "name": "Huidige clip"
-      },
-      "playlist": {
-        "name": "Playlist"
-      },
-      "next_clip": {
-        "name": "Volgende clip"
+      "address": {
+        "name": "Adres"
       },
       "clip_ends": {
         "name": "Clip eindigt"
       },
+      "current_clip": {
+        "name": "Huidige clip"
+      },
       "duration": {
         "name": "Clipduur"
+      },
+      "elapsed": {
+        "name": "Verstreken"
+      },
+      "fps": {
+        "name": "Framerate"
+      },
+      "next_clip": {
+        "name": "Volgende clip"
       },
       "next_live": {
         "name": "Volgende live"
@@ -147,11 +159,20 @@
       "next_live_starts": {
         "name": "Volgende live begint"
       },
-      "elapsed": {
-        "name": "Verstreken"
+      "playlist": {
+        "name": "Playlist"
+      },
+      "playlist_ends": {
+        "name": "Playlist eindigt"
       },
       "remaining": {
         "name": "Resterend"
+      },
+      "status": {
+        "name": "Afspeelstatus"
+      },
+      "timecode": {
+        "name": "Timecode"
       },
       "update_mode": {
         "name": "Updatemodus",
@@ -159,12 +180,11 @@
           "push": "Push",
           "polling": "Polling"
         }
-      },
-      "address": {
-        "name": "Adres"
-      },
-      "fps": {
-        "name": "Framerate"
+      }
+    },
+    "switch": {
+      "time_markers": {
+        "name": "Tijdmarkeringen"
       }
     }
   },
@@ -183,6 +203,9 @@
     },
     "command_refused": {
       "message": "OnTheAir Video weigert dit commando."
+    },
+    "permission": {
+      "message": "Deze OnTheAir Video-gebruiker mag dit commando niet uitvoeren (nodig: niveau 3, Modify And Control Playlists)."
     }
   }
 }

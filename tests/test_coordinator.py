@@ -1,8 +1,9 @@
-"""Coordinator tests: normalising, recorder friendliness and push merging."""
+"""Coordinator tests: merging poll and push, stable clocks, next clip."""
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncGenerator
 from datetime import timedelta
 from unittest.mock import MagicMock
 
@@ -11,153 +12,221 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.softron_ontheair_video.const import HEARTBEAT_INTERVAL
-from custom_components.softron_ontheair_video.coordinator import OnTheAirVideoCoordinator
+from custom_components.softron_ontheair_video.coordinator import (
+    OnTheAirVideoCoordinator,
+    _next_from_items,
+)
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
+
+from .conftest import ITEMS, PUSH, STOPPED
 
 
 @pytest.fixture
-def coordinator(
+async def coordinator(
     hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
-) -> OnTheAirVideoCoordinator:
-    """Return a coordinator around the mocked client."""
+) -> AsyncGenerator[OnTheAirVideoCoordinator]:
+    """Return a coordinator around the mocked client, shut down afterwards."""
     mock_config_entry.add_to_hass(hass)
-    return OnTheAirVideoCoordinator(
+    coordinator = OnTheAirVideoCoordinator(
         hass, mock_config_entry, mock_client, scan_interval=2, fallback_fps=25.0
     )
+    yield coordinator
+    await coordinator.async_shutdown()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
 
-async def test_confirmed_field_names(coordinator: OnTheAirVideoCoordinator) -> None:
-    """The names from Softron's sample page win over guessed aliases."""
+async def test_documented_fields(coordinator: OnTheAirVideoCoordinator) -> None:
+    """The fields of GET /playback/playing are read as documented."""
     await coordinator.async_refresh()
     data = coordinator.data
+    assert data.is_playing is True
     assert data.title == "Opening titles"
-    assert data.remaining == pytest.approx(47.6)
-    assert data.elapsed == pytest.approx(12.4)  # 00:00:12:10 at 25 fps
-    assert data.duration == pytest.approx(60.0)
     assert data.playlist == "Evening show"
+    assert data.elapsed == pytest.approx(12.4)
+    assert data.remaining == pytest.approx(47.6)
+    assert data.duration == pytest.approx(60.0)
+    assert data.next_title == "Bumper 03"
     assert data.next_live == "Studio live"
-    assert data.until_next_live == pytest.approx(750.0)
+    assert data.fps == 25
+    assert data.playlist_info.chain is True
+    assert data.playlist_info.time_markers is True
 
 
-async def test_playing_inferred_from_countdown(
-    coordinator: OnTheAirVideoCoordinator,
-    mock_client: MagicMock,
-    freezer: FrozenDateTimeFactory,
+async def test_push_wins_over_an_older_snapshot(
+    coordinator: OnTheAirVideoCoordinator, mock_client: MagicMock
 ) -> None:
-    """Without a status flag, a remaining time that counts down means playing."""
-    mock_client.async_get_playback.return_value = {}
-    mock_client.async_get_current_item.return_value = None
-    mock_client.async_get_playing.return_value = {
-        "item_display_name": "Promo",
-        "item_remaining": 30,
-    }
+    """The situation from a real instance: a 'Stopped' poll, then playback pushes.
+
+    The push names (item_remaining_time, item_elapsed_time) must be understood
+    and the newer push must win.
+    """
+    mock_client.async_get_playing.return_value = dict(STOPPED)
     await coordinator.async_refresh()
     assert coordinator.data.is_playing is False
 
-    mock_client.async_get_playing.return_value = {
-        "item_display_name": "Promo",
-        "item_remaining": 28,
-    }
-    freezer.tick(timedelta(seconds=2))
+    coordinator.handle_push(dict(PUSH))
+    data = coordinator.data
+    assert data.is_playing is True
+    assert data.title == "Opening titles"
+    assert data.remaining == pytest.approx(40.5)
+    assert data.elapsed == pytest.approx(19.5)
+    assert data.clip_ends_at is not None
+    expected = dt_util.utcnow() + timedelta(seconds=40.5)
+    assert abs((data.clip_ends_at - expected).total_seconds()) < 2
+
+
+async def test_a_fresh_snapshot_does_not_override_push(
+    hass: HomeAssistant, coordinator: OnTheAirVideoCoordinator, mock_client: MagicMock
+) -> None:
+    """While push is active, a poll saying "Stopped" does not flip the status.
+
+    A poll only fills in what push does not carry (like the playlist name).
+    """
+    await coordinator.async_refresh()
+    coordinator.handle_push(dict(PUSH))
+    mock_client.async_get_playing.return_value = {**STOPPED, "playlist_display_name": "X"}
     await coordinator.async_refresh()
     assert coordinator.data.is_playing is True
+    assert coordinator.data.title == "Opening titles"
 
 
-async def test_position_anchor_is_stable_while_playing(
-    coordinator: OnTheAirVideoCoordinator,
-    mock_client: MagicMock,
-    freezer: FrozenDateTimeFactory,
+async def test_after_a_command_the_poll_shows_its_effect(
+    coordinator: OnTheAirVideoCoordinator, mock_client: MagicMock
 ) -> None:
-    """A clock that advances in step with real time keeps its anchor.
+    """After pause, the snapshot wins: the push stream just goes quiet."""
+    await coordinator.async_refresh()
+    coordinator.handle_push(dict(PUSH))
+    coordinator.note_command()
+    mock_client.async_get_playing.return_value = {
+        **mock_client.async_get_playing.return_value,
+        "is_playing": False,
+        "is_paused": True,
+        "playback_status": "Pause",
+    }
+    await coordinator.async_refresh()
+    assert coordinator.data.is_paused is True
 
-    That is what keeps the media player from writing a new state each poll.
+
+async def test_each_field_keeps_its_own_time(
+    coordinator: OnTheAirVideoCoordinator, freezer: FrozenDateTimeFactory
+) -> None:
+    """An elapsed time from an earlier message is not treated as new.
+
+    Messages that only carry the remaining time must not move the anchor of an
+    elapsed time that arrived seconds before.
     """
-    mock_client.async_get_current_item.return_value = {
-        "name": "Clip",
-        "elapsed_time": 10.0,
-        "duration": 60.0,
-    }
     await coordinator.async_refresh()
+    coordinator.handle_push(dict(PUSH))
     anchor = coordinator.data.position_updated_at
-    position = coordinator.data.position
-
-    mock_client.async_get_current_item.return_value = {
-        "name": "Clip",
-        "elapsed_time": 12.1,
-        "duration": 60.0,
-    }
-    freezer.tick(timedelta(seconds=2))
-    await coordinator.async_refresh()
+    for step in range(1, 100):
+        freezer.tick(timedelta(milliseconds=40))
+        coordinator.handle_push({"item_remaining_time": 40.5 - step * 0.04})
     assert coordinator.data.position_updated_at == anchor
-    assert coordinator.data.position == position
 
 
-async def test_position_anchor_moves_on_seek(
-    coordinator: OnTheAirVideoCoordinator,
-    mock_client: MagicMock,
-    freezer: FrozenDateTimeFactory,
+async def test_old_snapshot_is_not_treated_as_fresh(
+    coordinator: OnTheAirVideoCoordinator, freezer: FrozenDateTimeFactory
 ) -> None:
-    """A jump in the clock (seek, cue) re-anchors the position."""
-    mock_client.async_get_current_item.return_value = {"name": "Clip", "elapsed_time": 10.0}
-    await coordinator.async_refresh()
-    anchor = coordinator.data.position_updated_at
+    """A remaining time from a poll 20 s ago keeps its end time.
 
-    mock_client.async_get_current_item.return_value = {"name": "Clip", "elapsed_time": 40.0}
-    freezer.tick(timedelta(seconds=2))
-    await coordinator.async_refresh()
-    assert coordinator.data.position_updated_at != anchor
-    assert coordinator.data.position == pytest.approx(40.0)
-
-
-async def test_clip_ends_timestamp_is_stable(
-    coordinator: OnTheAirVideoCoordinator,
-    mock_client: MagicMock,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """The countdown timestamp does not jitter between polls."""
+    Re-using it as if it were measured now is what made "Clip ends" jump
+    between 35 and 36 seconds.
+    """
     await coordinator.async_refresh()
     ends = coordinator.data.clip_ends_at
-    assert ends is not None
 
-    mock_client.async_get_playing.return_value = {
-        "item_display_name": "Opening titles",
-        "item_remaining": 45.3,  # 2.3 s later, 0.3 s of jitter
-    }
-    freezer.tick(timedelta(seconds=2))
+    freezer.tick(timedelta(seconds=20))
+    rebuilt = coordinator._build(available=True)
+    assert rebuilt.clip_ends_at == ends
+
+
+async def test_clip_ends_is_stable_under_push_jitter(
+    coordinator: OnTheAirVideoCoordinator, freezer: FrozenDateTimeFactory
+) -> None:
+    """Push messages that count down in step do not move the end time."""
     await coordinator.async_refresh()
+    coordinator.handle_push(dict(PUSH))
+    ends = coordinator.data.clip_ends_at
+
+    for step in range(1, 30):
+        freezer.tick(timedelta(milliseconds=40))
+        coordinator.handle_push(
+            {"item_remaining_time": 40.5 - step * 0.04 + 0.1, "playback_status": "Playing"}
+        )
     assert coordinator.data.clip_ends_at == ends
 
 
-async def test_clip_ends_cleared_when_paused(
+async def test_stopped_clears_the_clip(
     coordinator: OnTheAirVideoCoordinator, mock_client: MagicMock
 ) -> None:
-    """A paused clip has no end time."""
-    mock_client.async_get_playback.return_value = {"status": "paused"}
+    """When playback stops, clip, next clip and countdowns go away."""
     await coordinator.async_refresh()
+    coordinator.handle_push({"playback_status": "Stopped"})
+    data = coordinator.data
+    assert data.is_playing is False
+    assert data.title is None
+    assert data.next_title is None
+    assert data.clip_ends_at is None
+    assert data.status == "Stopped"
+
+
+async def test_pause_status(coordinator: OnTheAirVideoCoordinator) -> None:
+    """Softron's "Pause" status is a paused clip, with no end time."""
+    await coordinator.async_refresh()
+    coordinator.handle_push({"playback_status": "Pause"})
     assert coordinator.data.is_paused is True
     assert coordinator.data.is_playing is False
     assert coordinator.data.clip_ends_at is None
 
 
-async def test_hostile_strings_are_bounded(
-    coordinator: OnTheAirVideoCoordinator, mock_client: MagicMock
+async def test_new_clip_triggers_a_resync(
+    hass: HomeAssistant, coordinator: OnTheAirVideoCoordinator, mock_client: MagicMock
 ) -> None:
-    """Huge or control-character strings are cut down before reaching HA."""
-    mock_client.async_get_playing.return_value = {
-        "item_display_name": "A\x00\x1b[31m" + "x" * 5000,
-        "item_remaining": 10,
-    }
+    """A new clip from push fetches the next clip and playlist right away."""
     await coordinator.async_refresh()
-    title = coordinator.data.title
-    assert title is not None
-    assert len(title) <= 500
-    assert "\x00" not in title
-    assert "\x1b" not in title
+    polls = mock_client.async_get_playing.await_count
+
+    coordinator.handle_push({**PUSH, "item_unique_id": "ITEM-2", "item_display_name": "Bumper"})
+    for _ in range(50):
+        await asyncio.sleep(0.02)
+        if mock_client.async_get_playing.await_count > polls:
+            break
+    assert mock_client.async_get_playing.await_count > polls
 
 
-async def test_push_switches_to_heartbeat(
-    coordinator: OnTheAirVideoCoordinator,
+async def test_clock_messages_are_not_published_without_clock_sensors(
+    coordinator: OnTheAirVideoCoordinator, freezer: FrozenDateTimeFactory
 ) -> None:
+    """Without elapsed/remaining/timecode sensors, a running clock costs nothing."""
+    await coordinator.async_refresh()
+    coordinator.handle_push(dict(PUSH))
+    updates: list[object] = []
+    coordinator.async_add_listener(lambda: updates.append(1))
+
+    for step in range(1, 100):  # four seconds of 25 fps clock messages
+        freezer.tick(timedelta(milliseconds=40))
+        coordinator.handle_push({"item_remaining_time": 40.5 - step * 0.04})
+    assert updates == []
+
+
+async def test_clock_messages_at_most_once_a_second_with_clock_sensors(
+    coordinator: OnTheAirVideoCoordinator, freezer: FrozenDateTimeFactory
+) -> None:
+    """With a clock sensor enabled, clock updates are capped at 1 per second."""
+    coordinator.clock_listeners = 1
+    await coordinator.async_refresh()
+    coordinator.handle_push(dict(PUSH))
+    updates: list[object] = []
+    coordinator.async_add_listener(lambda: updates.append(1))
+
+    for step in range(1, 101):  # four seconds of 25 fps clock messages
+        freezer.tick(timedelta(milliseconds=40))
+        coordinator.handle_push({"item_remaining_time": 40.5 - step * 0.04})
+    assert 3 <= len(updates) <= 5
+
+
+async def test_push_switches_to_heartbeat(coordinator: OnTheAirVideoCoordinator) -> None:
     """While push works, polling slows down; it speeds up again after."""
     assert coordinator.update_interval == timedelta(seconds=2)
     coordinator.set_push_active(True)
@@ -167,59 +236,84 @@ async def test_push_switches_to_heartbeat(
 
 
 async def test_push_drop_polls_at_once(
-    hass: HomeAssistant,
-    coordinator: OnTheAirVideoCoordinator,
-    mock_client: MagicMock,
+    hass: HomeAssistant, coordinator: OnTheAirVideoCoordinator, mock_client: MagicMock
 ) -> None:
     """When push drops, a poll runs at once instead of after the heartbeat."""
     await coordinator.async_refresh()
     coordinator.set_push_active(True)
-    calls = mock_client.async_get_playback.await_count
+    polls = mock_client.async_get_playing.await_count
 
     coordinator.set_push_active(False, refresh=True)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    await asyncio.sleep(0)
     for _ in range(50):
-        if mock_client.async_get_playback.await_count > calls:
+        await asyncio.sleep(0.02)
+        if mock_client.async_get_playing.await_count > polls:
             break
-        await asyncio.sleep(0.05)
-    assert mock_client.async_get_playback.await_count > calls
-    await coordinator.async_shutdown()
+    assert mock_client.async_get_playing.await_count > polls
 
 
-async def test_push_merges_partial_updates(
-    coordinator: OnTheAirVideoCoordinator,
-    freezer: FrozenDateTimeFactory,
+async def test_front_playlist_found_when_nothing_plays(
+    coordinator: OnTheAirVideoCoordinator, mock_client: MagicMock
 ) -> None:
-    """Partial push messages are merged, never replace earlier fields."""
+    """With nothing on air the front playlist is looked up by index."""
+    mock_client.async_get_playing.return_value = dict(STOPPED)
+    front = {"unique_id": "PL-2", "name": "Morning", "loop": True, "is_front": True}
+
+    async def get_playlist(playlist: str | int) -> dict:
+        if playlist == 0:
+            return {"unique_id": "PL-1", "name": "Evening show", "is_front": False}
+        if playlist == 1:
+            return front
+        raise AssertionError("should stop at the front playlist")
+
+    mock_client.async_get_playlist.side_effect = get_playlist
     await coordinator.async_refresh()
-    coordinator.handle_push({"item_display_name": "Breaking news", "item_remaining": 120})
-    assert coordinator.data.title == "Breaking news"
-
-    freezer.tick(timedelta(seconds=2))
-    coordinator.handle_push({"item_remaining": 118})
-    assert coordinator.data.title == "Breaking news"
-    assert coordinator.data.remaining == pytest.approx(118)
+    info = coordinator.data.playlist_info
+    assert info.name == "Morning"
+    assert info.loop is True
+    assert info.playing is False
 
 
-async def test_push_throttles_clock_only_messages(
-    coordinator: OnTheAirVideoCoordinator,
-    freezer: FrozenDateTimeFactory,
+async def test_hostile_strings_are_bounded(
+    coordinator: OnTheAirVideoCoordinator, mock_client: MagicMock
 ) -> None:
-    """Per-frame clock messages do not refresh the entities every frame."""
+    """Huge or control-character strings are cut down before reaching HA."""
+    mock_client.async_get_playing.return_value = {
+        **mock_client.async_get_playing.return_value,
+        "item_display_name": "A\x00\x1b[31m" + "x" * 5000,
+    }
     await coordinator.async_refresh()
-    calls: list[object] = []
-    coordinator.async_add_listener(lambda: calls.append(coordinator.data))
+    title = coordinator.data.title
+    assert len(title) <= 500
+    assert "\x00" not in title
+    assert "\x1b" not in title
 
-    coordinator.handle_push({"item_display_name": "Live", "item_remaining": 100})
-    first = len(calls)
-    assert first == 1  # new clip: published at once
 
-    for step in range(1, 10):  # nine frames within a second
-        freezer.tick(timedelta(milliseconds=40))
-        coordinator.handle_push({"item_remaining": 100 - step * 0.04})
-    assert len(calls) == first
+def test_next_clip_skips_comments_and_disabled_clips() -> None:
+    """The next clip is the next one that will really play."""
+    next_title, next_live, fps = _next_from_items(ITEMS, "ITEM-1", loop=False, shuffle=False)
+    assert next_title == "Bumper 03"
+    assert next_live == "Studio live"
+    assert fps == 25
 
-    freezer.tick(timedelta(seconds=1))
-    coordinator.handle_push({"item_remaining": 98.5})
-    assert len(calls) == first + 1
+
+def test_next_clip_at_the_end() -> None:
+    """At the end of a playlist there is no next clip, unless it loops."""
+    assert _next_from_items(ITEMS, "LIVE-1", loop=False, shuffle=False)[0] is None
+    assert _next_from_items(ITEMS, "LIVE-1", loop=True, shuffle=False)[0] == "Leader"
+
+
+def test_next_clip_play_next_wins() -> None:
+    """A clip set as "Play next" is the next clip."""
+    items = [dict(item) for item in ITEMS]
+    items[0]["is_cued_as_next"] = True
+    assert _next_from_items(items, "ITEM-1", loop=False, shuffle=False)[0] == "Leader"
+
+
+def test_next_clip_unknown_in_shuffle() -> None:
+    """In shuffle the next clip is unpredictable, so it is not guessed."""
+    assert _next_from_items(ITEMS, "ITEM-1", loop=False, shuffle=True)[0] is None
+
+
+def test_next_clip_unknown_item() -> None:
+    """A clip that is not in the list gives nothing."""
+    assert _next_from_items(ITEMS, "GONE", loop=False, shuffle=False) == (None, None, None)

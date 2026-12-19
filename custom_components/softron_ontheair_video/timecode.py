@@ -120,3 +120,17 @@ def format_hhmmss(seconds: float | None) -> str | None:
     hours, rest = divmod(total, 3600)
     minutes, secs = divmod(rest, 60)
     return f"{sign}{hours:02d}:{minutes:02d}:{secs:02d}"
+
+
+def format_timecode(seconds: float | None, fps: float) -> str | None:
+    """Format seconds as ``HH:MM:SS:FF`` (non drop frame) at ``fps``."""
+    if seconds is None:
+        return None
+    rate = round(fps) if fps and fps > 0 else 25
+    total_frames = int(abs(seconds) * rate + 1e-6)
+    frames = total_frames % rate
+    total = total_frames // rate
+    hours, rest = divmod(total, 3600)
+    minutes, secs = divmod(rest, 60)
+    sign = "-" if seconds < 0 else ""
+    return f"{sign}{hours:02d}:{minutes:02d}:{secs:02d}:{frames:02d}"
