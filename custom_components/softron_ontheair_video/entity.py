@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable
+import inspect
 import logging
 
 from homeassistant.exceptions import HomeAssistantError
@@ -15,7 +16,15 @@ from .api import (
     OnTheAirVideoError,
     OnTheAirVideoRefusedError,
 )
-from .const import DOMAIN, MANUFACTURER, MESSAGE_LOGIN, MESSAGE_UNREACHABLE, MODEL
+from .const import (
+    DOMAIN,
+    MANUFACTURER,
+    MESSAGE_LOGIN,
+    MESSAGE_TOO_FAST,
+    MESSAGE_UNREACHABLE,
+    MODEL,
+    WEB_UI_PATH,
+)
 from .coordinator import OnTheAirVideoCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -36,7 +45,7 @@ class OnTheAirVideoEntity(CoordinatorEntity[OnTheAirVideoCoordinator]):
             name=entry.title,
             manufacturer=MANUFACTURER,
             model=MODEL,
-            configuration_url=coordinator.client.base_url,
+            configuration_url=f"{coordinator.client.base_url}{WEB_UI_PATH}",
         )
 
     @property
@@ -56,7 +65,13 @@ class OnTheAirVideoEntity(CoordinatorEntity[OnTheAirVideoCoordinator]):
           answer) is a technical fault: it is raised, so Home Assistant shows
           and logs it.
         """
-        self.coordinator.note_command()
+        if not self.coordinator.note_command():
+            # Commands arrive faster than anyone presses buttons: most likely
+            # an automation in a loop. Skip it rather than flood the Mac.
+            if inspect.iscoroutine(command):
+                command.close()
+            self.coordinator.add_message(MESSAGE_TOO_FAST, name)
+            return
         try:
             await command
         except OnTheAirVideoRefusedError as err:

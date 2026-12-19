@@ -257,6 +257,8 @@ async def test_front_playlist_found_when_nothing_plays(
 ) -> None:
     """With nothing on air the front playlist is looked up by index."""
     mock_client.async_get_playing.return_value = dict(STOPPED)
+    # This OnTheAir Video has no list of playlists: found by number.
+    mock_client.async_get_playlists.side_effect = OnTheAirVideoError("HTTP 404")
     front = {"unique_id": "PL-2", "name": "Morning", "loop": True, "is_front": True}
 
     async def get_playlist(playlist: str | int) -> dict:
@@ -294,6 +296,8 @@ async def test_front_playlist_after_the_first_was_closed(
 ) -> None:
     """Index 0 closed (404): the scan skips the gap and finds the next one."""
     mock_client.async_get_playing.return_value = dict(STOPPED)
+    # This OnTheAir Video has no list of playlists: found by number.
+    mock_client.async_get_playlists.side_effect = OnTheAirVideoError("HTTP 404")
     looked_up: list[object] = []
 
     async def get_playlist(playlist: str | int) -> dict:
@@ -334,6 +338,8 @@ async def test_no_playlist_open_is_not_rescanned_every_poll(
 ) -> None:
     """With no playlist open, the index scan runs once, then pauses."""
     mock_client.async_get_playing.return_value = dict(STOPPED)
+    # This OnTheAir Video has no list of playlists: found by number.
+    mock_client.async_get_playlists.side_effect = OnTheAirVideoError("HTTP 404")
     mock_client.async_get_playlist.side_effect = OnTheAirVideoError("HTTP 404")
     await coordinator.async_refresh()
     calls = mock_client.async_get_playlist.await_count
@@ -350,6 +356,8 @@ async def test_no_playlist_open_is_looked_for_again_later(
 ) -> None:
     """A playlist opened after "none open" is found within half a minute."""
     mock_client.async_get_playing.return_value = dict(STOPPED)
+    # This OnTheAir Video has no list of playlists: found by number.
+    mock_client.async_get_playlists.side_effect = OnTheAirVideoError("HTTP 404")
     mock_client.async_get_playlist.side_effect = OnTheAirVideoError("HTTP 404")
     await coordinator.async_refresh()
     assert coordinator.data.playlist_info is None
@@ -460,6 +468,45 @@ async def test_accepted_command_clears_the_message(
     coordinator.add_message("Could not skip to next", "skip_to_next_live", 422)
     coordinator.clear_message()
     assert coordinator.last_message is None
+
+
+async def test_answered_empty_playlist_list_means_no_scan(
+    coordinator: OnTheAirVideoCoordinator, mock_client: MagicMock
+) -> None:
+    """No playlist open and OnTheAir Video says so: one request, no number scan."""
+    mock_client.async_get_playing.return_value = dict(STOPPED)
+    mock_client.async_get_playlists.return_value = []
+    await coordinator.async_refresh()
+    assert coordinator.data.playlist_info is None
+    mock_client.async_get_playlist.assert_not_awaited()
+
+
+async def test_locked_follows_the_application(
+    coordinator: OnTheAirVideoCoordinator, mock_client: MagicMock
+) -> None:
+    """OnTheAir Video's lock is shown as it reports it."""
+    mock_client.async_get_playing.return_value = {
+        **mock_client.async_get_playing.return_value,
+        "is_locked": True,
+    }
+    await coordinator.async_refresh()
+    assert coordinator.data.is_locked is True
+
+
+async def test_command_flood_is_capped(coordinator: OnTheAirVideoCoordinator) -> None:
+    """Ten commands a second pass; more are skipped until the second is over."""
+    assert all(coordinator.note_command() for _ in range(10))
+    assert coordinator.note_command() is False
+
+
+async def test_command_cap_frees_up_after_a_second(
+    coordinator: OnTheAirVideoCoordinator, freezer: FrozenDateTimeFactory
+) -> None:
+    """The cap is a moving window, not a lockout."""
+    for _ in range(10):
+        coordinator.note_command()
+    freezer.tick(timedelta(seconds=1.1))
+    assert coordinator.note_command() is True
 
 
 async def test_add_message_fires_an_event(

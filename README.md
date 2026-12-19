@@ -46,6 +46,7 @@ from a dashboard, a phone, a wall tablet or an automation.
 |---|---|
 | **Media player** | Playing / paused / idle / off, the clip on air, its playlist, position and duration, the output as artwork; play (resumes a paused clip), pause, stop, next and previous |
 | **On air** | On while a clip plays out |
+| **Locked** | On while OnTheAir Video's interface is locked |
 | **Loop**, **Chain**, **Cue mode** | The settings of the playlist on air (or the front playlist when nothing plays); *Shuffle* is disabled by default |
 | **Cue** | Button: puts the first frame ready without playing (nothing on air: the front playlist; paused: the clip back to its first frame). *Play* then really starts it. Never interrupts a clip that is on air |
 | **Skip to next live** | Button: leaves a live item |
@@ -61,9 +62,9 @@ from a dashboard, a phone, a wall tablet or an automation.
 | **Video output** | The output device and format of the playlist, eg. `Virtual Output (1080i 59.94)` |
 | **Update mode**, **Address**, *Frame rate* | Diagnostics |
 
-The device shows the OnTheAir Video version and build.
+The device shows the OnTheAir Video version and build; its *Visit* link opens OnTheAir Video's own web interface (`/web_ui/index.html`).
 
-<sub>Loop, chain and cue mode are shown, not switched: OnTheAir Video's API only changes them by sending a playlist back in full, which on a playlist that is on air could change its clips. The same goes for the video output: its format and frame rate can be read, but OnTheAir Video's API has no call to change them.</sub>
+<sub>Loop, chain, cue mode, the lock and the video output are shown, not switched: OnTheAir Video's API can read them but has no call to change them.</sub>
 
 ## Dashboard ideas
 
@@ -239,20 +240,13 @@ recorder:
 <details>
 <summary><b>Security</b></summary>
 
-The OnTheAir Video REST API controls a playout channel. Protect it on the
-network: keep the playout Mac in a trusted VLAN, enable authentication in
-OnTheAir Video's HTTP Server settings, and never expose port 8081 to the
-internet.
+Keep the playout Mac on a trusted network, turn on authentication in OnTheAir Video and never expose port 8081 to the internet. On top of that the integration:
+- only accepts local addresses, never follows redirects and sends the password only to `/authorize`;
+- treats every answer as untrusted: size limits, cleaned texts, broken or absurd JSON ignored;
+- passes at most 10 commands a second, so a looping automation cannot flood the Mac;
+- keeps addresses, credentials, computer names and file paths out of logs and diagnostics.
 
-What the integration adds on top:
-- **Local only, enforced**: addresses outside your local network are refused when you set it up (VPN overlays like Tailscale count as local).
-- **Login token, not passwords**: the password only goes to `/authorize`, and only when OnTheAir Video asks for a login; redirects are refused, so the token can never travel to another host.
-- **Untrusted responses**: every response is read with a size limit (2 MB for data, 8 MB for images, 1 MB per WebSocket message), texts are cleaned and capped, timecode is range-checked, and only real images are used as artwork.
-- **Certificates checked**: with HTTPS, certificates are verified unless you explicitly allow a self-signed one.
-- **Clean diagnostics**: the address, credentials, the computer name and every file path or URL (which reveal folder names on the playout Mac) are removed.
-- **Signed releases**: every release gets a zip with signed SLSA provenance, built by GitHub Actions. Ruff with the Bandit rules, CodeQL and OpenSSF Scorecard run on every change.
-
-To report a vulnerability, see [SECURITY.md](SECURITY.md).
+Releases are signed (SLSA); Ruff with the Bandit rules, CodeQL and OpenSSF Scorecard run on every change. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 </details>
 

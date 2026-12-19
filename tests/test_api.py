@@ -427,6 +427,20 @@ async def test_invalid_json(session: ClientSession) -> None:
         await server.close()
 
 
+async def test_deeply_nested_json(session: ClientSession) -> None:
+    """JSON nested beyond reason is a clean error, not a crash."""
+
+    async def nested(_: web.Request) -> web.Response:
+        return web.Response(text="[" * 200_000, content_type="application/json")
+
+    client, server, _ = await _client(session, {("GET", "/playback/playing"): nested})
+    try:
+        with pytest.raises(OnTheAirVideoError, match="nested too deeply"):
+            await client.async_get_playing()
+    finally:
+        await server.close()
+
+
 async def test_thumbnail(session: ClientSession) -> None:
     """A JPEG is returned with a cache-busting timestamp; other content is ignored."""
     seen: list[str] = []

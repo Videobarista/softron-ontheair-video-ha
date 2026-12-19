@@ -46,6 +46,11 @@ BINARY_SENSORS: tuple[OnTheAirVideoBinarySensorDescription, ...] = (
         value_fn=lambda data: data.is_playing,
     ),
     OnTheAirVideoBinarySensorDescription(
+        key="locked",
+        translation_key="locked",
+        value_fn=lambda data: data.is_locked,
+    ),
+    OnTheAirVideoBinarySensorDescription(
         key="loop",
         translation_key="loop",
         playlist_property=True,

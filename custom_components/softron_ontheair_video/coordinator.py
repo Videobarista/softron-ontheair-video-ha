@@ -34,6 +34,7 @@ Recorder friendliness
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 import logging
@@ -108,6 +109,9 @@ _COMMAND_WINDOW = timedelta(seconds=3)
 # Refresh after a command quickly; Home Assistant's default waits 10 s.
 _REQUEST_REFRESH_COOLDOWN = 0.5
 _NEVER = datetime.min.replace(tzinfo=dt_util.UTC)
+# At most this many commands per period reach OnTheAir Video.
+_COMMAND_LIMIT = 10
+_COMMAND_PERIOD = timedelta(seconds=1)
 
 
 def _clean_str(value: Any) -> str | None:
@@ -159,6 +163,8 @@ class OnTheAirVideoData:
     status: str | None = None
     is_playing: bool = False
     is_paused: bool = False
+    # OnTheAir Video's lock (its interface protected against changes).
+    is_locked: bool | None = None
     title: str | None = None
     item_unique_id: str | None = None
     playlist: str | None = None
@@ -210,6 +216,7 @@ def _significant(data: OnTheAirVideoData) -> tuple[Any, ...]:
         data.status,
         data.is_playing,
         data.is_paused,
+        data.is_locked,
         data.title,
         data.playlist,
         data.playlist_info,
@@ -264,6 +271,7 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
         self._pushed_at = dt_util.utcnow()
         self._taken_from_push: set[str] = set()
         self._command_at = datetime.min.replace(tzinfo=dt_util.UTC)
+        self._recent_commands: deque[datetime] = deque()
         self._push_active = False
         self._push_logged = False
         self._logged_payload = False
@@ -409,8 +417,8 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
             if self._reachable:
                 self._reachable = False
                 _LOGGER.info(
-                    "OnTheAir Video at %s is not reachable (%s); will keep trying",
-                    self.client.host,
+                    "%s is not reachable (%s); will keep trying",
+                    self.config_entry.title,
                     type(err.__cause__).__name__ if err.__cause__ else err,
                 )
             self._info_needed = True
@@ -429,7 +437,7 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
 
         if not self._reachable:
             self._reachable = True
-            _LOGGER.info("OnTheAir Video at %s is reachable again", self.client.host)
+            _LOGGER.info("%s is reachable again", self.config_entry.title)
             if self.last_message and self.last_message["message"] == MESSAGE_UNREACHABLE:
                 self.last_message = None
 
@@ -561,9 +569,10 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
         """Find the front playlist without a "list all" call being guaranteed.
 
         First the last one found (or the last one on air), then the list
-        Softron's sample pages use, then by index. Indexes follow the opening
-        order and are not reused, so a closed playlist leaves a gap that is
-        skipped.
+        Softron's sample pages use. Only when that list is not available, by
+        index: indexes follow the opening order and are not reused, so a closed
+        playlist leaves a gap that is skipped. An answered, empty list means no
+        playlist is open: one request, not a scan.
         """
         if self._front_id is not None:
             data = await self._optional(self.client.async_get_playlist(self._front_id))
@@ -576,7 +585,7 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
             for item in (listed if isinstance(listed, list) else [])
             if (unique_id := _clean_str(item.get("unique_id"))) and unique_id != self._front_id
         ]
-        scanning = not candidates
+        scanning = not isinstance(listed, list)
         if scanning:
             candidates = list(range(MAX_PLAYLIST_SCAN))
 
@@ -708,9 +717,20 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
             return self._pushed_times.get(key, self._pushed_at)
         return self._polled_at
 
-    def note_command(self) -> None:
-        """Remember that a command went out: the next poll shows its effect."""
-        self._command_at = dt_util.utcnow()
+    def note_command(self) -> bool:
+        """Remember that a command goes out; False when commands come too fast.
+
+        A runaway automation must not flood the playout Mac. Normal use, even
+        pressing a button rapidly, stays far below the limit.
+        """
+        now = dt_util.utcnow()
+        while self._recent_commands and now - self._recent_commands[0] >= _COMMAND_PERIOD:
+            self._recent_commands.popleft()
+        if len(self._recent_commands) >= _COMMAND_LIMIT:
+            return False
+        self._recent_commands.append(now)
+        self._command_at = now
+        return True
 
     def _build(self, available: bool) -> OnTheAirVideoData:
         """Turn the raw payloads into a normalised snapshot."""
@@ -778,6 +798,7 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
             status=_clean_str(merged.get("playback_status")) or _status_label(kind),
             is_playing=is_playing,
             is_paused=is_paused,
+            is_locked=_bool(merged.get("is_locked")),
             title=title,
             item_unique_id=_clean_str(merged.get("item_unique_id")),
             playlist=playlist_name,

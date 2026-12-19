@@ -43,6 +43,7 @@ async def test_push_messages_reach_the_coordinator(hass: HomeAssistant) -> None:
         await ws.prepare(request)
         protocols.append(ws.ws_protocol or "")
         await ws.send_str("not json")
+        await ws.send_str("[" * 200_000)  # nested beyond reason: ignored, no crash
         await ws.send_json({"data": {"item_display_name": "Live show", "item_remaining": 90}})
         sent.set()
         await asyncio.sleep(0.2)

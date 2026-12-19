@@ -113,5 +113,13 @@ async def async_get_config_entry_diagnostics(
                 data.playlist_ends_at.isoformat() if data.playlist_ends_at else None
             ),
         },
-        "raw": None if data is None else _scrub(data.raw),
+        "raw": None if data is None else _redact_info(_scrub(data.raw)),
     }
+
+
+def _redact_info(raw: dict[str, Any]) -> dict[str, Any]:
+    """The /info "name" is a user or computer name; playlist names are kept."""
+    info = raw.get("info")
+    if isinstance(info, dict) and "name" in info:
+        raw["info"] = {**info, "name": REDACTED}
+    return raw

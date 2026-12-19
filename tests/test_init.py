@@ -149,7 +149,7 @@ async def test_stopped_shows_front_playlist(
     assert hass.states.get(CLIP_ENDS_SENSOR).state == "unknown"
     assert hass.states.get(CHAIN).state == STATE_ON
     assert hass.states.get(CHAIN).attributes["playlist_on_air"] is False
-    mock_client.async_get_playlist.assert_any_await(0)
+    mock_client.async_get_playlist.assert_any_await("PL-1")
 
 
 async def test_setup_while_offline(
@@ -232,8 +232,10 @@ async def test_quitting_is_logged_as_info_not_error(
     assert not [r for r in relevant if r.levelname in ("ERROR", "WARNING")]
     infos = [r.getMessage() for r in ours if r.levelname == "INFO"]
     assert len(infos) == 2
-    assert infos[0].startswith("OnTheAir Video at 192.168.1.50 is not reachable")
-    assert infos[1] == "OnTheAir Video at 192.168.1.50 is reachable again"
+    assert infos[0].startswith("OnTheAir Video is not reachable")
+    assert infos[1] == "OnTheAir Video is reachable again"
+    # Logs get shared: the address of the Mac stays out of them.
+    assert not [r for r in ours if "192.168.1.50" in r.getMessage()]
     assert hass.states.get(MEDIA_PLAYER).state == "playing"
 
 
@@ -363,6 +365,29 @@ async def test_last_message_back_to_ok_after_an_accepted_command(
     state = hass.states.get(LAST_MESSAGE)
     assert state.state == "OK"
     assert "command" not in state.attributes
+
+
+async def test_runaway_automation_is_slowed_down(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """A loop of commands reaches OnTheAir Video at most ten times a second."""
+    await _setup(hass, mock_config_entry)
+    for _ in range(15):
+        await hass.services.async_call(
+            MP_DOMAIN, SERVICE_MEDIA_PAUSE, {ATTR_ENTITY_ID: MEDIA_PLAYER}, blocking=True
+        )
+    await hass.async_block_till_done()
+    assert mock_client.async_pause.await_count == 10
+    assert "Too many commands" in hass.states.get(LAST_MESSAGE).state
+
+
+async def test_device_links_to_the_web_interface(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """The device page opens OnTheAir Video's own web interface."""
+    await _setup(hass, mock_config_entry)
+    device = dr.async_entries_for_config_entry(dr.async_get(hass), mock_config_entry.entry_id)[0]
+    assert device.configuration_url.endswith("/web_ui/index.html")
 
 
 async def test_last_message_stays_available_offline(
@@ -559,3 +584,5 @@ async def test_diagnostics_scrub_paths_and_secrets(
     assert "192.168.1.50" not in dumped
     assert diagnostics["raw"]["playback"]["item_display_name"] == "Opening titles"
     assert diagnostics["parsed"]["playlist_info"]["chain"] is True
+    assert diagnostics["raw"]["info"]["name"] == "**REDACTED**"
+    assert diagnostics["raw"]["playlist"]["name"] == "Evening show"

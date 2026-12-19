@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.4.0 - 2026-12-19
+
+### Added
+- Locked binary sensor: on while OnTheAir Video's interface is locked.
+- The device's Visit link opens OnTheAir Video's own web interface (`/web_ui/index.html`).
+
+### Security
+- At most 10 commands a second reach OnTheAir Video; more (an automation in a loop) are skipped and reported in Last message.
+- JSON nested beyond reason (REST or WebSocket) is refused cleanly instead of stopping the push connection.
+- The address of the Mac no longer appears in log messages (they name the entry instead); diagnostics also hide the user name from `/info`.
+
+### Changed
+- With no playlist open, OnTheAir Video's own list of playlists is trusted: one request instead of checking 32 playlist numbers every 30 seconds. Numbers are only checked when that list is not available.
+- README: shorter security section; loop, chain and the lock are read-only in OnTheAir Video's API (the earlier text suggested otherwise).
+
 ## v1.3.0 - 2026-12-19
 
 ### Added

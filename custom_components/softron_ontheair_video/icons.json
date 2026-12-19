@@ -7,6 +7,12 @@
           "on": "mdi:broadcast"
         }
       },
+      "locked": {
+        "default": "mdi:lock-open-variant",
+        "state": {
+          "on": "mdi:lock"
+        }
+      },
       "loop": {
         "default": "mdi:repeat-off",
         "state": {

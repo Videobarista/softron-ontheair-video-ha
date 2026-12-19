@@ -78,10 +78,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: OnTheAirVideoConfigEntry
     coordinator.host_is_local = await async_is_local_host(host)
     if not coordinator.host_is_local:
         _LOGGER.warning(
-            "OnTheAir Video host %s is not a local network address. This "
+            "%s does not use a local network address. This "
             "integration is meant for a local network only; do not expose the "
             "OnTheAir Video REST API to the internet",
-            host,
+            entry.title,
         )
 
     # Software that is quit, or a Mac that is off, must not make the setup

@@ -63,9 +63,8 @@ class OnTheAirVideoWebSocket:
             while True:
                 if not self._ever_received and self._failures >= WS_FAILURE_LIMIT:
                     _LOGGER.info(
-                        "OnTheAir Video at %s does not offer push updates; "
-                        "continuing with polling only",
-                        self._client.host,
+                        "%s does not offer push updates; continuing with polling only",
+                        self._coordinator.config_entry.title,
                     )
                     return
 
@@ -117,7 +116,7 @@ class OnTheAirVideoWebSocket:
             max_msg_size=MAX_WS_MESSAGE_BYTES,
             timeout=aiohttp.ClientWSTimeout(ws_close=10),
         ) as ws:
-            _LOGGER.debug("WebSocket connected to %s", self._client.host)
+            _LOGGER.debug("WebSocket connected to %s", self._coordinator.config_entry.title)
             while True:
                 try:
                     message = await ws.receive(timeout=_SILENCE_TIMEOUT)
@@ -141,7 +140,7 @@ class OnTheAirVideoWebSocket:
         """Decode a message and hand it to the coordinator."""
         try:
             payload: Any = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):
             _LOGGER.debug("Ignoring a WebSocket message that is not JSON")
             return
         if not isinstance(payload, dict):

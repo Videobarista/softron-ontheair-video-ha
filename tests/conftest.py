@@ -124,7 +124,9 @@ def make_client(host: str = HOST, port: int = PORT) -> MagicMock:
     client.async_get_playing = AsyncMock(return_value=dict(PLAYING))
     client.async_get_info = AsyncMock(return_value=dict(INFO))
     client.async_get_playlist = AsyncMock(side_effect=get_playlist)
-    client.async_get_playlists = AsyncMock(return_value=[])
+    client.async_get_playlists = AsyncMock(
+        return_value=[{"unique_id": "PL-1", "name": "Evening show"}]
+    )
     client.async_get_playlist_items = AsyncMock(return_value=[dict(i) for i in ITEMS])
     client.async_get_thumbnail = AsyncMock(return_value=(b"\xff\xd8\xff\xe0jpeg", "image/jpeg"))
     client.async_check_connection = AsyncMock(return_value=dict(PLAYING))

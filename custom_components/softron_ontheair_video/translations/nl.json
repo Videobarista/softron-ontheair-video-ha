@@ -102,17 +102,20 @@
   },
   "entity": {
     "binary_sensor": {
-      "on_air": {
-        "name": "On air"
-      },
-      "loop": {
-        "name": "Loop"
-      },
       "chain": {
         "name": "Chain"
       },
       "cue_mode": {
         "name": "Cue-modus"
+      },
+      "locked": {
+        "name": "Vergrendeld"
+      },
+      "loop": {
+        "name": "Loop"
+      },
+      "on_air": {
+        "name": "On air"
       },
       "shuffle": {
         "name": "Shuffle"

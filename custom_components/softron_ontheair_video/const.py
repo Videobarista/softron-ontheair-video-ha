@@ -59,6 +59,9 @@ EVENT_MESSAGE: Final = "softron_ontheair_video_message"
 MESSAGE_OK: Final = "OK"
 MESSAGE_UNREACHABLE: Final = "OnTheAir Video is not reachable"
 MESSAGE_LOGIN: Final = "OnTheAir Video refused the login"
+MESSAGE_TOO_FAST: Final = "Too many commands at once; this one was skipped"
+# OnTheAir Video's own web interface (playlist on air, controls).
+WEB_UI_PATH: Final = "/web_ui/index.html"
 # OnTheAir Video's default user, created when a user is added and left as is.
 DEFAULT_USERNAME: Final = "user1"
 

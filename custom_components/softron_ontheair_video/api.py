@@ -108,7 +108,7 @@ async def async_is_local_host(host: str) -> bool:
     try:
         infos = await asyncio.get_running_loop().getaddrinfo(candidate, None)
     except OSError as err:
-        _LOGGER.debug("Could not resolve %s (%s); treating it as local", candidate, err)
+        _LOGGER.debug("Could not resolve the host name (%s); treating it as local", err)
         return True
 
     resolved = {str(info[4][0]) for info in infos}
@@ -117,7 +117,7 @@ async def async_is_local_host(host: str) -> bool:
             if not _address_is_local(ipaddress.ip_address(item)):
                 return False
         except ValueError:
-            _LOGGER.debug("Ignoring unparsable resolved address %s", item)
+            _LOGGER.debug("Ignoring an unparsable resolved address")
     return True
 
 
@@ -137,7 +137,7 @@ def _reason(body: bytes | dict[str, Any]) -> str | None:
     if isinstance(body, bytes):
         try:
             data = json.loads(body) if body else None
-        except ValueError:
+        except (ValueError, RecursionError):
             text = body.decode("utf-8", "replace").strip()
             data = {"error": text} if text and not text.startswith("<") else None
     if not isinstance(data, dict):
@@ -273,7 +273,7 @@ class OnTheAirVideoClient:
 
             try:
                 data = json.loads(raw) if raw else {}
-            except ValueError as err:
+            except (ValueError, RecursionError) as err:
                 raise OnTheAirVideoError("Invalid JSON from /authorize") from err
 
             token = data.get("token") if isinstance(data, dict) else None
@@ -395,6 +395,9 @@ class OnTheAirVideoClient:
             return json.loads(raw)
         except ValueError as err:
             raise OnTheAirVideoError(f"Invalid JSON from {path}: {err}") from err
+        except RecursionError as err:
+            # Nested beyond reason: no real answer looks like this.
+            raise OnTheAirVideoError(f"Invalid JSON from {path}: nested too deeply") from err
 
     async def _command(self, path: str, params: Mapping[str, Any] | None = None) -> None:
         """Fire a control command and check Softron's command response."""
@@ -419,14 +422,14 @@ class OnTheAirVideoClient:
             return data
         raise OnTheAirVideoError("Playback status is not a JSON object")
 
-    async def async_get_playlists(self) -> list[dict[str, Any]]:
-        """Return the open playlists (``unique_id``, ``name``).
+    async def async_get_playlists(self) -> list[dict[str, Any]] | None:
+        """Return the open playlists (``unique_id``, ``name``), None if unknown.
 
         Not in the API documentation, but used by Softron's own sample pages.
         """
         data = await self._get_json("/playlists")
         if not isinstance(data, list):
-            return []
+            return None
         return [item for item in data[:MAX_PLAYLISTS] if isinstance(item, dict)]
 
     async def async_get_playlist(self, playlist: str | int) -> dict[str, Any] | None:
