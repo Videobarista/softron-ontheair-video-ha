@@ -6,6 +6,7 @@ import pytest
 
 from custom_components.softron_ontheair_video.timecode import (
     format_hhmmss,
+    format_timecode,
     looks_like_timecode,
     parse_timecode,
 )
@@ -66,3 +67,25 @@ def test_looks_like_timecode() -> None:
     assert looks_like_timecode("00:00:10:00")
     assert not looks_like_timecode("10.5")
     assert not looks_like_timecode(10)
+
+
+@pytest.mark.parametrize(
+    ("seconds", "fps", "expected"),
+    [
+        (None, 25, None),
+        (0, 25, "00:00:00:00"),
+        (3723.48, 25, "01:02:03:12"),
+        (1.5, 29.97, "00:00:01:15"),
+        (-2.04, 25, "-00:00:02:01"),
+        (1.0, 0, "00:00:01:00"),  # no frame rate known: 25 is used
+    ],
+)
+def test_format_timecode(seconds: float | None, fps: float, expected: str | None) -> None:
+    """Frames are counted at the rounded frame rate, non drop frame."""
+    assert format_timecode(seconds, fps) == expected
+
+
+@pytest.mark.parametrize("value", [12, "", "x" * 100, "12:3a"])
+def test_not_a_timecode(value: object) -> None:
+    """Numbers, empty, absurdly long or garbled text are not timecode."""
+    assert looks_like_timecode(value) is False

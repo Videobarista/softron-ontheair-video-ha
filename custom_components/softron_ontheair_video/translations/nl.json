@@ -213,5 +213,11 @@
     "command_failed": {
       "message": "Het commando {command} is mislukt: {error}"
     }
+  },
+  "issues": {
+    "insufficient_access_level": {
+      "title": "{title}: login mag het afspelen niet bedienen",
+      "description": "OnTheAir Video logt Home Assistant in met toegangsniveau {level}. Afspelen, pauzeren, overslaan en cuen vragen niveau 3, *Modify And Control Playlists*, dus OnTheAir Video weigert die opdrachten.\n\nOpen in OnTheAir Video *Settings → General → HTTP Server* en geef deze gebruiker *Modify And Control Playlists* of *Full Access*, of kies via *Opnieuw configureren* een andere gebruiker. Deze melding verdwijnt vanzelf zodra het niveau klopt."
+    }
   }
 }

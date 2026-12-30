@@ -10,4 +10,4 @@ logos if you are allowed to use them. Contributions of better generic artwork
 are welcome as a pull request.
 
 Note: this is separate from `custom_components/softron_ontheair_video/brand/`,
-which holds the `icon.png` and `icon@2x.png` that HACS and Home Assistant show.
+which holds the `icon.png` and `icon@2x.png` that Home Assistant and its Marketplace show.

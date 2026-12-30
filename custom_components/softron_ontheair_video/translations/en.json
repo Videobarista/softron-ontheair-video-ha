@@ -213,5 +213,11 @@
     "command_failed": {
       "message": "The command {command} failed: {error}"
     }
+  },
+  "issues": {
+    "insufficient_access_level": {
+      "title": "{title}: login may not control playback",
+      "description": "OnTheAir Video logs Home Assistant in with access level {level}. Playing, pausing, skipping and cueing need level 3, *Modify And Control Playlists*, so OnTheAir Video refuses those commands.\n\nIn OnTheAir Video, open *Settings → General → HTTP Server* and give this user *Modify And Control Playlists* or *Full Access*, or use another user with *Reconfigure*. This message goes away by itself once the level is right."
+    }
   }
 }

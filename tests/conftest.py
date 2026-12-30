@@ -11,7 +11,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.softron_ontheair_video.api import OnTheAirVideoError
 from custom_components.softron_ontheair_video.const import (
@@ -130,7 +130,6 @@ def make_client(host: str = HOST, port: int = PORT) -> MagicMock:
     client.async_get_playlist_items = AsyncMock(return_value=[dict(i) for i in ITEMS])
     client.async_get_thumbnail = AsyncMock(return_value=(b"\xff\xd8\xff\xe0jpeg", "image/jpeg"))
     client.async_check_connection = AsyncMock(return_value=dict(PLAYING))
-    client.async_probe = AsyncMock(return_value=True)
     for name in (
         "async_play",
         "async_resume",

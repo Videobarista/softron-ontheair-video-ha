@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -54,11 +54,14 @@ from .api import (
     OnTheAirVideoError,
 )
 from .const import (
+    CONF_COMPUTER_NAME,
+    CONTROL_LEVEL,
     DEFAULT_FPS,
     DOMAIN,
     EVENT_MESSAGE,
     FRONT_RETRY_INTERVAL,
     HEARTBEAT_INTERVAL,
+    ISSUE_ACCESS_LEVEL,
     ITEMS_REFRESH_INTERVAL,
     MAX_PLAYLIST_SCAN,
     MAX_STRING_LENGTH,
@@ -468,6 +471,7 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
             await self._async_update_playlist(merged)
             await self._async_update_items(merged)
 
+        self.check_access_level()
         return self._build(available=True)
 
     async def _optional(self, coro: Any, quiet: bool = False) -> Any:
@@ -491,6 +495,40 @@ class OnTheAirVideoCoordinator(DataUpdateCoordinator[OnTheAirVideoData]):
         self._info_needed = False
         self.info = info
         self.apply_device_info()
+        self._remember_identity()
+
+    def _remember_identity(self) -> None:
+        """Keep the computer name in the entry, so a new address can be followed.
+
+        Discovery uses it to recognise this instance when the Mac comes back
+        with another IP address.
+        """
+        computer_name = _clean_str(self.info.get("computer_name"))
+        entry = self.config_entry
+        if computer_name and entry.data.get(CONF_COMPUTER_NAME) != computer_name:
+            self.hass.config_entries.async_update_entry(
+                entry, data={**entry.data, CONF_COMPUTER_NAME: computer_name}
+            )
+
+    def check_access_level(self) -> None:
+        """Raise a repair when the login may not control playback; clear it after."""
+        level = self.client.access_level
+        issue_id = f"{ISSUE_ACCESS_LEVEL}_{self.config_entry.entry_id}"
+        if level is not None and level < CONTROL_LEVEL:
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=ISSUE_ACCESS_LEVEL,
+                translation_placeholders={
+                    "title": self.config_entry.title,
+                    "level": str(level),
+                },
+            )
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
 
     def apply_device_info(self) -> None:
         """Put the version and application name from /info on the device."""

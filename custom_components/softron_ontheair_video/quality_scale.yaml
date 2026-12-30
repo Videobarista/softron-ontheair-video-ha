@@ -1,17 +1,25 @@
-# Alignment with the Home Assistant integration quality scale.
-# Home Assistant only grades core integrations; this file documents how this
-# custom integration lines up with the Bronze tier, plus extras already done.
+# Alignment with the Home Assistant integration quality scale, up to Gold.
+# Home Assistant only grades core integrations; this file is a
+# self-assessment of this custom integration, rule by rule.
 rules:
   # Bronze
   action-setup:
     status: exempt
     comment: The integration registers no custom actions.
-  appropriate-polling: done
-  brands: done
+  appropriate-polling:
+    status: done
+    comment: >
+      Push (WebSocket) first; polling every 2 s only while push is not
+      available, otherwise a 30 s heartbeat. Configurable in the options.
+  brands:
+    status: done
+    comment: Own generic icon in brand/ (icon.png, icon@2x.png).
   common-modules: done
   config-flow-test-coverage: done
   config-flow: done
-  dependency-transparency: done
+  dependency-transparency:
+    status: done
+    comment: No requirements; only Home Assistant's own aiohttp.
   docs-actions:
     status: exempt
     comment: The integration registers no custom actions.
@@ -26,26 +34,98 @@ rules:
   test-before-setup:
     status: exempt
     comment: >
-      OnTheAir Video is software that is regularly quit or runs on a Mac that
-      is switched off. That must not make the setup fail: the media player
-      reports "off" and the entry reconnects in the background. Refused
+      OnTheAir Video is software that is regularly quit, on a Mac that may
+      sleep. That must not make the setup fail: the media player reports
+      "off" and the entry reconnects in the background. The connection is
+      tested in the config flow and in reconfigure instead; refused
       credentials do stop the setup and start re-authentication.
   unique-config-entry: done
 
-  # Extras already in place (above Bronze)
+  # Silver
   action-exceptions:
     status: done
     comment: >
-      Technical failures raise. A command OnTheAir Video refuses (nothing is
-      playing, no playlist open) is operating feedback: it goes to the Last
-      message sensor and an event instead of the Home Assistant log, by design.
+      Real failures raise a translated error (unexpected answer, server
+      error). A command OnTheAir Video refuses during normal operation
+      ("Nothing is playing", "No playlist opened") is operating feedback: it
+      goes to the Last message sensor and an event, not the Home Assistant
+      log. Unreachable and refused logins also go there, as the application
+      being quit is normal on a playout Mac.
   config-entry-unloading: done
-  diagnostics: done
-  discovery: done
+  docs-configuration-parameters:
+    status: done
+    comment: README, Configuration → Options.
+  docs-installation-parameters:
+    status: done
+    comment: README, Configuration → Setup form.
+  entity-unavailable:
+    status: done
+    comment: >
+      While OnTheAir Video does not answer, the media player shows "off" and
+      the other entities are unavailable; Last message stays available.
+  integration-owner:
+    status: done
+    comment: codeowners @Videobarista.
+  log-when-unavailable:
+    status: done
+    comment: One info line when the instance stops answering, one when it is back.
+  parallel-updates: done
+  reauthentication-flow: done
+  test-coverage:
+    status: done
+    comment: The Tests workflow fails below 95 % line coverage.
+
+  # Gold
+  devices: done
+  diagnostics:
+    status: done
+    comment: >
+      Raw API payloads, scrubbed of credentials, addresses, computer and user
+      names, file paths and URLs.
+  discovery:
+    status: done
+    comment: Zeroconf, _ontheairvideo_http._tcp.local.; checked with GET /info first.
+  discovery-update-info:
+    status: done
+    comment: >
+      The API has no serial number. A rediscovered instance is recognised by
+      its Bonjour server name or its computer name on the same port, and its
+      entry follows the new address, but only when the old address no longer
+      answers and exactly one entry fits.
+  docs-data-update: done
+  docs-examples: done
+  docs-known-limitations: done
+  docs-supported-devices: done
+  docs-supported-functions: done
+  docs-troubleshooting: done
+  docs-use-cases: done
+  dynamic-devices:
+    status: exempt
+    comment: >
+      One entry is one OnTheAir Video instance with one device; a second
+      instance on the same Mac (port 8082 and up) is its own entry.
+  entity-category: done
+  entity-device-class:
+    status: done
+    comment: >
+      Timestamps, durations, the status enum and On air (running). Names,
+      messages and on/off playlist properties have no fitting device class.
+  entity-disabled-by-default:
+    status: done
+    comment: >
+      Clock sensors (timecode, elapsed, remaining), frame rate, next live,
+      shuffle, time markers and the space bar button are off by default.
   entity-translations: done
   exception-translations: done
   icon-translations: done
-  log-when-unavailable: done
-  parallel-updates: done
-  reauthentication-flow: done
   reconfiguration-flow: done
+  repair-issues:
+    status: done
+    comment: >
+      A repair is raised when the login's access level is below "Modify And
+      Control Playlists", so commands would be refused; it disappears by
+      itself once the level is right. Refused credentials use
+      re-authentication instead.
+  stale-devices:
+    status: exempt
+    comment: One device per entry; removing the entry removes the device.

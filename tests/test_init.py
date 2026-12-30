@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant_custom_component.common import (
+from pytest_homeassistant.common import (
     MockConfigEntry,
     async_capture_events,
     async_fire_time_changed,
@@ -29,19 +29,21 @@ from homeassistant.components.media_player import (
     SERVICE_MEDIA_NEXT_TRACK,
     SERVICE_MEDIA_PAUSE,
     SERVICE_MEDIA_PLAY,
+    SERVICE_MEDIA_PREVIOUS_TRACK,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
 
 from .conftest import STOPPED
 
@@ -345,6 +347,45 @@ async def test_refusal_goes_to_last_message_not_the_log(
     assert events[-1].data["message"] == message
 
 
+async def test_low_access_level_raises_a_repair(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """A login that may not control playback gets a repair; it clears itself."""
+    mock_client.access_level = 1
+    await _setup(hass, mock_config_entry)
+    issue_id = f"insufficient_access_level_{mock_config_entry.entry_id}"
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.translation_placeholders == {"title": mock_config_entry.title, "level": "1"}
+
+    mock_client.access_level = 3
+    await mock_config_entry.runtime_data.async_refresh()
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+    mock_client.access_level = 2
+    await mock_config_entry.runtime_data.async_refresh()
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_no_login_means_no_repair(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """Without authentication there is no level and nothing to repair."""
+    mock_client.access_level = None
+    await _setup(hass, mock_config_entry)
+    assert not ir.async_get(hass).issues
+
+
+async def test_computer_name_is_remembered(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """The entry keeps the computer name, so discovery can follow a new address."""
+    await _setup(hass, mock_config_entry)
+    assert mock_config_entry.data["computer_name"] == "Playout Mac"
+
+
 async def test_last_message_back_to_ok_after_an_accepted_command(
     hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
 ) -> None:
@@ -480,6 +521,54 @@ async def test_space_bar_and_skip_to_next_live(
         BUTTON_DOMAIN, SERVICE_PRESS, {ATTR_ENTITY_ID: NEXT_LIVE_BUTTON}, blocking=True
     )
     mock_client.async_skip_next.assert_awaited_once_with(live_only=True)
+
+
+async def test_previous_clip_and_time_markers_on(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """Previous clip and switching time markers on reach OnTheAir Video."""
+    await _setup(hass, mock_config_entry, enable=("time_markers",))
+    await hass.services.async_call(
+        MP_DOMAIN, SERVICE_MEDIA_PREVIOUS_TRACK, {ATTR_ENTITY_ID: MEDIA_PLAYER}, blocking=True
+    )
+    mock_client.async_skip_previous.assert_awaited_once()
+    await hass.services.async_call(
+        SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: TIME_MARKERS}, blocking=True
+    )
+    mock_client.async_set_clocked_items.assert_awaited_once_with(True)
+
+
+async def test_refused_login_during_a_command_is_a_message(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """A login refused while sending a command shows in Last message, not the log."""
+    await _setup(hass, mock_config_entry)
+    mock_client.async_stop.side_effect = OnTheAirVideoAuthError("refused")
+    await hass.services.async_call(
+        MP_DOMAIN, "media_stop", {ATTR_ENTITY_ID: MEDIA_PLAYER}, blocking=True
+    )
+    assert hass.states.get(LAST_MESSAGE).state == "OnTheAir Video refused the login"
+
+
+async def test_artwork_is_the_output_preview(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """The media player artwork is the preview; none when OnTheAir Video has none."""
+    await _setup(hass, mock_config_entry)
+    player = hass.data["entity_components"][MP_DOMAIN].get_entity(MEDIA_PLAYER)
+    assert await player.async_get_media_image() == (b"\xff\xd8\xff\xe0jpeg", "image/jpeg")
+    mock_client.async_get_thumbnail.return_value = None
+    assert await player.async_get_media_image() == (None, None)
+
+
+async def test_time_markers_switch_waits_for_a_known_state(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """With no playlist reported, the switch is unavailable instead of guessing."""
+    mock_client.async_get_playing.return_value = dict(STOPPED)
+    mock_client.async_get_playlists.return_value = []
+    await _setup(hass, mock_config_entry, enable=("time_markers",))
+    assert hass.states.get(TIME_MARKERS).state == STATE_UNAVAILABLE
 
 
 async def test_time_markers_switch(

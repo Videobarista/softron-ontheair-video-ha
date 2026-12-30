@@ -10,6 +10,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import (
     ConfigEntry,
+    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlowWithReload,
@@ -34,7 +35,9 @@ from .api import (
     async_is_local_host,
 )
 from .const import (
+    CONF_COMPUTER_NAME,
     CONF_FPS,
+    CONF_SERVER_NAME,
     CONF_THUMBNAIL,
     CONF_USE_HTTPS,
     CONF_USE_WEBSOCKET,
@@ -48,6 +51,14 @@ from .const import (
 )
 
 _PORT = vol.All(vol.Coerce(int), vol.Range(min=1, max=65535))
+
+
+def _old_address_gone(entry: ConfigEntry) -> bool:
+    """Return True when an entry's own address does not answer any more."""
+    if entry.state is not ConfigEntryState.LOADED:
+        return True
+    data = entry.runtime_data.data
+    return data is None or not data.available
 
 
 def _connection_schema(defaults: Mapping[str, Any]) -> vol.Schema:
@@ -182,17 +193,59 @@ class OnTheAirVideoConfigFlow(ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured()
 
         # Confirm that this really is OnTheAir Video (GET /info) before the
-        # user ever sees a discovery card.
+        # user ever sees a discovery card. Never with credentials: nothing is
+        # known yet about who answers at this address.
         client = OnTheAirVideoClient(
             session=async_get_clientsession(self.hass), host=host, port=port
         )
-        if not await client.async_probe():
+        try:
+            info: dict[str, Any] | None = await client.async_get_info()
+        except OnTheAirVideoAuthError:
+            info = None  # a password protected instance is still an instance
+        except OnTheAirVideoError:
+            return self.async_abort(reason="not_ontheair")
+        if info is not None and "ontheair" not in str(
+            info.get("application_name", "")
+        ).lower().replace(" ", ""):
             return self.async_abort(reason="not_ontheair")
 
         name = discovery_info.name.split("._", 1)[0] or DEFAULT_NAME
+        moved = self._moved_entry(port, name, info)
+        if moved is not None:
+            # The same instance, back on another address (DHCP): follow it.
+            return self.async_update_reload_and_abort(
+                moved,
+                unique_id=f"{host}:{port}",
+                data_updates={CONF_HOST: host},
+                reason="already_configured",
+            )
+
         self._discovered = {CONF_HOST: host, CONF_PORT: port, CONF_NAME: name}
         self.context["title_placeholders"] = {"name": name}
         return await self.async_step_zeroconf_confirm()
+
+    def _moved_entry(
+        self, port: int, server_name: str, info: dict[str, Any] | None
+    ) -> ConfigEntry | None:
+        """Return the entry this announcement belongs to, if it moved address.
+
+        Recognised by the Bonjour server name it was discovered with, or by the
+        computer name from /info, on the same port. Only an entry whose old
+        address no longer answers is moved, and only when exactly one fits:
+        two Macs with the same names stay two entries.
+        """
+        computer_name = str(info.get("computer_name") or "") if info else ""
+        matches = [
+            entry
+            for entry in self._async_current_entries(include_ignore=False)
+            if entry.data.get(CONF_PORT, DEFAULT_PORT) == port
+            and _old_address_gone(entry)
+            and (
+                entry.data.get(CONF_SERVER_NAME) == server_name
+                or (computer_name and entry.data.get(CONF_COMPUTER_NAME) == computer_name)
+            )
+        ]
+        return matches[0] if len(matches) == 1 else None
 
     async def async_step_zeroconf_confirm(
         self, user_input: dict[str, Any] | None = None
@@ -204,6 +257,7 @@ class OnTheAirVideoConfigFlow(ConfigFlow, domain=DOMAIN):
             data = {
                 CONF_HOST: self._discovered[CONF_HOST],
                 CONF_PORT: self._discovered[CONF_PORT],
+                CONF_SERVER_NAME: self._discovered[CONF_NAME],
                 CONF_USE_HTTPS: False,
                 CONF_VERIFY_SSL: True,
                 **{k: v for k, v in user_input.items() if v},

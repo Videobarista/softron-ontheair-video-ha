@@ -14,8 +14,15 @@ from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 
 from . import OnTheAirVideoConfigEntry
+from .const import CONF_COMPUTER_NAME, CONF_SERVER_NAME
 
-TO_REDACT_ENTRY = {CONF_HOST, CONF_USERNAME, CONF_PASSWORD}
+TO_REDACT_ENTRY = {
+    CONF_HOST,
+    CONF_USERNAME,
+    CONF_PASSWORD,
+    CONF_COMPUTER_NAME,
+    CONF_SERVER_NAME,
+}
 TO_REDACT_KEYS = {
     "url",
     "path",

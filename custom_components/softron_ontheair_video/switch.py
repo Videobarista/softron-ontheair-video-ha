@@ -42,6 +42,19 @@ class OnTheAirVideoTimeMarkers(OnTheAirVideoEntity, SwitchEntity):
         super().__init__(coordinator, "time_markers")
 
     @property
+    def available(self) -> bool:
+        """Only offer the switch once OnTheAir Video reported its state.
+
+        Switching from an unknown state would send a guess, not a choice.
+        """
+        data = self.coordinator.data
+        return (
+            super().available
+            and data.playlist_info is not None
+            and data.playlist_info.time_markers is not None
+        )
+
+    @property
     def is_on(self) -> bool | None:
         """Return whether time markers are active."""
         data = self.coordinator.data

@@ -465,25 +465,6 @@ async def test_thumbnail(session: ClientSession) -> None:
         await server.close()
 
 
-async def test_probe(session: ClientSession) -> None:
-    """Discovery only accepts an address that answers /info as OnTheAir Video."""
-    client, server, _ = await _client(
-        session, {("GET", "/info"): _json({"application_name": "OnTheAir Video"})}
-    )
-    try:
-        assert await client.async_probe() is True
-    finally:
-        await server.close()
-
-    client, server, _ = await _client(
-        session, {("GET", "/info"): _json({"application_name": "Something else"})}
-    )
-    try:
-        assert await client.async_probe() is False
-    finally:
-        await server.close()
-
-
 async def test_unreachable(session: ClientSession) -> None:
     """A closed port is a connection error, not a crash."""
     server = TestServer(web.Application(), host="127.0.0.1")
@@ -494,7 +475,6 @@ async def test_unreachable(session: ClientSession) -> None:
     client = OnTheAirVideoClient(session, "127.0.0.1", port, timeout=2)
     with pytest.raises(OnTheAirVideoConnectionError):
         await client.async_get_playing()
-    assert await client.async_probe() is False
 
 
 @pytest.mark.parametrize(

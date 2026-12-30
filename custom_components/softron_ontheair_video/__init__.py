@@ -15,7 +15,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import OnTheAirVideoClient, async_is_local_host
@@ -28,6 +28,7 @@ from .const import (
     DEFAULT_PORT,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    ISSUE_ACCESS_LEVEL,
 )
 from .coordinator import OnTheAirVideoCoordinator
 from .websocket import OnTheAirVideoWebSocket
@@ -117,3 +118,8 @@ def _remove_retired_entities(hass: HomeAssistant, entry: OnTheAirVideoConfigEntr
 async def async_unload_entry(hass: HomeAssistant, entry: OnTheAirVideoConfigEntry) -> bool:
     """Unload a config entry."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: OnTheAirVideoConfigEntry) -> None:
+    """Clean up what an entry leaves outside itself when it is deleted."""
+    ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_ACCESS_LEVEL}_{entry.entry_id}")

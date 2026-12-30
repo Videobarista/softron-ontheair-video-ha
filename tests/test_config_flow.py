@@ -6,7 +6,7 @@ from ipaddress import ip_address
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.softron_ontheair_video.api import (
     OnTheAirVideoAuthError,
@@ -15,7 +15,9 @@ from custom_components.softron_ontheair_video.api import (
 )
 from custom_components.softron_ontheair_video.config_flow import _clean_host
 from custom_components.softron_ontheair_video.const import (
+    CONF_COMPUTER_NAME,
     CONF_FPS,
+    CONF_SERVER_NAME,
     CONF_THUMBNAIL,
     CONF_USE_HTTPS,
     CONF_USE_WEBSOCKET,
@@ -168,7 +170,9 @@ async def test_zeroconf_flow_success(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "zeroconf_confirm"
-    mock_client.async_probe.assert_awaited_once()
+    # Checked without credentials: nothing is known yet about this address.
+    mock_client.async_get_info.assert_awaited_once()
+    mock_client.async_login.assert_not_called()
     # OnTheAir Video's default user is filled in, the password is left empty.
     fields = {str(key): key for key in result["data_schema"].schema}
     assert fields["username"].description == {"suggested_value": "user1"}
@@ -178,6 +182,7 @@ async def test_zeroconf_flow_success(
     assert result["title"] == "OTAV"
     # The IPv4 address is used even though IPv6 link-local is announced first.
     assert result["data"][CONF_HOST] == "192.168.1.60"
+    assert result["data"][CONF_SERVER_NAME] == "OTAV"
     assert CONF_USERNAME not in result["data"]
 
 
@@ -202,12 +207,102 @@ async def test_zeroconf_confirm_with_credentials(
 
 async def test_zeroconf_not_ontheair(hass: HomeAssistant, mock_client: MagicMock) -> None:
     """A device that does not answer like OnTheAir Video never reaches the user."""
-    mock_client.async_probe.return_value = False
+    mock_client.async_get_info.return_value = {"application_name": "Something else"}
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf()
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "not_ontheair"
+
+
+async def test_zeroconf_not_answering(hass: HomeAssistant, mock_client: MagicMock) -> None:
+    """An announcement that does not answer /info is dropped."""
+    mock_client.async_get_info.side_effect = OnTheAirVideoConnectionError("down")
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf()
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_ontheair"
+
+
+async def test_zeroconf_password_protected(
+    hass: HomeAssistant, mock_client: MagicMock, mock_setup_entry: AsyncMock
+) -> None:
+    """An instance that wants a login for /info is still offered."""
+    mock_client.async_get_info.side_effect = OnTheAirVideoAuthError("login first")
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf()
+    )
+    assert result["step_id"] == "zeroconf_confirm"
+
+
+def _entry_elsewhere(**data: object) -> MockConfigEntry:
+    """Return an entry for this instance on its old address."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="OTAV",
+        unique_id=f"192.168.1.40:{PORT}",
+        data={CONF_HOST: "192.168.1.40", CONF_PORT: PORT, **data},
+    )
+
+
+@pytest.mark.parametrize(
+    "known",
+    [{CONF_SERVER_NAME: "OTAV"}, {CONF_COMPUTER_NAME: "Playout Mac"}],
+    ids=["by_server_name", "by_computer_name"],
+)
+async def test_zeroconf_follows_a_new_address(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_setup_entry: AsyncMock,
+    known: dict[str, str],
+) -> None:
+    """The same instance on a new IP address updates its entry, no new card."""
+    entry = _entry_elsewhere(**known)
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf()
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_HOST] == "192.168.1.60"
+    assert entry.unique_id == f"192.168.1.60:{PORT}"
+
+
+async def test_zeroconf_does_not_move_a_reachable_entry(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """An entry whose own address still answers is never moved."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, CONF_SERVER_NAME: "OTAV"}
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf()
+    )
+    assert result["step_id"] == "zeroconf_confirm"
+    assert mock_config_entry.data[CONF_HOST] == HOST
+
+
+async def test_zeroconf_two_candidates_are_left_alone(
+    hass: HomeAssistant, mock_client: MagicMock, mock_setup_entry: AsyncMock
+) -> None:
+    """Two entries that both fit: nothing is guessed, the card is shown."""
+    first = _entry_elsewhere(**{CONF_COMPUTER_NAME: "Playout Mac"})
+    second = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=f"192.168.1.41:{PORT}",
+        data={CONF_HOST: "192.168.1.41", CONF_PORT: PORT, CONF_COMPUTER_NAME: "Playout Mac"},
+    )
+    first.add_to_hass(hass)
+    second.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf()
+    )
+    assert result["step_id"] == "zeroconf_confirm"
+    assert first.data[CONF_HOST] == "192.168.1.40"
 
 
 async def test_zeroconf_ignores_ipv6(hass: HomeAssistant, mock_client: MagicMock) -> None:
@@ -217,7 +312,7 @@ async def test_zeroconf_ignores_ipv6(hass: HomeAssistant, mock_client: MagicMock
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "not_ipv4_address"
-    mock_client.async_probe.assert_not_called()
+    mock_client.async_get_info.assert_not_called()
 
 
 async def test_zeroconf_already_configured(
@@ -230,7 +325,7 @@ async def test_zeroconf_already_configured(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
-    mock_client.async_probe.assert_not_called()
+    mock_client.async_get_info.assert_not_called()
 
 
 async def test_reauth_flow(

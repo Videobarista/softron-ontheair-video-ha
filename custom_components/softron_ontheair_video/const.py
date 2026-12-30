@@ -14,6 +14,10 @@ CONF_VERIFY_SSL: Final = "verify_ssl"
 CONF_FPS: Final = "fps"
 CONF_THUMBNAIL: Final = "thumbnail"
 CONF_USE_WEBSOCKET: Final = "use_websocket"
+# Who the instance is, so discovery can follow it to a new address: the
+# computer name from /info and the Bonjour server name.
+CONF_COMPUTER_NAME: Final = "computer_name"
+CONF_SERVER_NAME: Final = "server_name"
 
 DEFAULT_NAME: Final = "OnTheAir Video"
 DEFAULT_PORT: Final = 8081
@@ -55,6 +59,10 @@ MAX_PLAYLISTS: Final = 50
 # Fired for every message of OnTheAir Video (a refused command, ...), so
 # automations can react; the same message shows in the Last message sensor.
 EVENT_MESSAGE: Final = "softron_ontheair_video_message"
+# OnTheAir Video's access level "Modify And Control Playlists": the lowest one
+# that may control playback.
+CONTROL_LEVEL: Final = 3
+ISSUE_ACCESS_LEVEL: Final = "insufficient_access_level"
 # What the Last message sensor shows while there is nothing to report.
 MESSAGE_OK: Final = "OK"
 MESSAGE_UNREACHABLE: Final = "OnTheAir Video is not reachable"

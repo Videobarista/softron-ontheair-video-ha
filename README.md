@@ -1,30 +1,26 @@
 # Softron OnTheAir Video for Home Assistant
 
+<!-- ha-marketplace:exclude-start -->
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Ruff workflow](https://github.com/Videobarista/softron-ontheair-video-ha/actions/workflows/ruff.yml/badge.svg?branch=main)](https://github.com/Videobarista/softron-ontheair-video-ha/actions/workflows/ruff.yml)
 [![Hassfest](https://github.com/Videobarista/softron-ontheair-video-ha/actions/workflows/hassfest.yml/badge.svg?branch=main)](https://github.com/Videobarista/softron-ontheair-video-ha/actions/workflows/hassfest.yml)
 [![HACS](https://github.com/Videobarista/softron-ontheair-video-ha/actions/workflows/hacs.yml/badge.svg?branch=main)](https://github.com/Videobarista/softron-ontheair-video-ha/actions/workflows/hacs.yml)
 [![CodeQL](https://github.com/Videobarista/softron-ontheair-video-ha/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/Videobarista/softron-ontheair-video-ha/actions/workflows/codeql.yml)
+[![Tests](https://github.com/Videobarista/softron-ontheair-video-ha/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Videobarista/softron-ontheair-video-ha/actions/workflows/tests.yml)
+[![Quality scale: Gold (aligned)](https://img.shields.io/badge/quality%20scale-Gold%20(aligned)-ffd700.svg)](#quality-scale)
 [![Local only](https://github.com/Videobarista/softron-ontheair-video-ha/actions/workflows/local-only.yml/badge.svg?branch=main)](https://github.com/Videobarista/softron-ontheair-video-ha/actions/workflows/local-only.yml)
 [![IoT class](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FVideobarista%2Fsoftron-ontheair-video-ha%2Fmain%2Fcustom_components%2Fsoftron_ontheair_video%2Fmanifest.json&query=%24.iot_class&label=IoT%20class&color=41BDF5)](#local-only)
-[![Quality scale: Bronze](https://img.shields.io/badge/quality%20scale-aligned%20with%20Bronze-cd7f32.svg)](#quality-scale)
-[![Tests](https://github.com/Videobarista/softron-ontheair-video-ha/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Videobarista/softron-ontheair-video-ha/actions/workflows/tests.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Videobarista/softron-ontheair-video-ha/badge)](https://scorecard.dev/viewer/?uri=github.com/Videobarista/softron-ontheair-video-ha)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/Videobarista/softron-ontheair-video-ha?sort=semver)](https://github.com/Videobarista/softron-ontheair-video-ha/releases)
 
-## Installation
+[![Open this repository in the Home Assistant Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Videobarista&repository=softron-ontheair-video-ha&category=integration)
+<!-- ha-marketplace:exclude-end -->
 
-[![Open your Home Assistant instance and open this repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Videobarista&repository=softron-ontheair-video-ha&category=integration)
-
-1. In OnTheAir Video: *Settings → General → HTTP Server* → enable **Remote Control**.
-2. Click the button above, or in HACS: three dots → *Custom repositories* → this repository's URL, category **Integration**.
-3. Install **Softron OnTheAir Video** and restart Home Assistant.
-4. Your playout Mac may show up under Settings → Devices & Services as discovered; otherwise add it by hand with its IP address and port.
-
-<sub>Requires Home Assistant 2025.8 or newer and OnTheAir Video 4 (not OnTheAir Video Express: it has no REST API). Multi-channel setups: add one entry per instance, port 8081 for the first, 8082 for the second, and so on. Manual install: copy `custom_components/softron_ontheair_video` to `config/custom_components/` and restart.</sub>
-
-## What it does
+Home Assistant custom integration for **Softron OnTheAir Video**, the playout
+software for the Mac. It talks to OnTheAir Video's own REST API and WebSocket
+on your local network and turns the playout channel into a media player with
+sensors, buttons and an output preview.
 
 **Your playout channel, on your Home Assistant dashboard.** See what is on air,
 how long the clip still runs and what comes next — and play, pause, stop or skip
@@ -38,9 +34,72 @@ from a dashboard, a phone, a wall tablet or an automation.
 - 💤 **Calm when it is off**: OnTheAir Video quit, or the Mac asleep? The player simply shows *off* and picks up again as soon as the software runs
 - 🔁 **Playlist at a glance**: loop, chain and cue mode of the playlist on air, and a **Cue** button that puts the first frame ready
 - 💬 **Feedback where you look**: when OnTheAir Video refuses something, the reason shows in *Last message* on your dashboard — like in its own web interface, and not in the Home Assistant log
-- 🔍 **Finds it for you**: OnTheAir Video announces itself on the network and shows up under Devices & services
+- 🔍 **Finds it for you**: OnTheAir Video announces itself on the network, shows up under Devices & services, and is followed when the Mac gets a new IP address
 
-## What you get
+## Supported devices
+
+| Software | Status |
+| --- | --- |
+| OnTheAir Video 4 (4.5 and newer) | Developed and tested against OnTheAir Video 4.5.7, including the free demo version from Softron's website. |
+| OnTheAir Video 4.0 to 4.4 | Should work: the REST API is the same. *Time markers* needs 4.5.7 or newer. Not tested. |
+| Several instances on one Mac | One entry per instance: port 8081 for the first, 8082 for the second, and so on. |
+| OnTheAir Video Express | Not supported: it has no REST API. |
+
+## Installation
+
+Requires Home Assistant 2025.8 or newer.
+
+1. In OnTheAir Video: *Settings → General → HTTP Server* → enable **Remote Control**.
+<!-- ha-marketplace:exclude-start -->
+2. In Home Assistant: *Settings → Marketplace* → **Add from link** → paste this repository's URL. Or use the button at the top of this page.
+3. Install **Softron OnTheAir Video** and restart Home Assistant when the Marketplace asks for it.
+<!-- ha-marketplace:exclude-end -->
+4. Your playout Mac shows up under *Settings → Devices & services* as **Discovered** (see [Discovery](#discovery)); otherwise add it by hand: *Add integration* → *Softron OnTheAir Video*.
+
+<sub>Manual install: copy `custom_components/softron_ontheair_video` to `config/custom_components/` and restart.</sub>
+
+## Configuration
+
+### Setup form
+
+| Field | What to enter |
+| --- | --- |
+| Host | The IP address or host name of the Mac running OnTheAir Video. No `http://` and no path; a pasted URL is cleaned up. Only local network addresses are accepted. |
+| Port | 8081 for the first instance, 8082 for the second, and so on. |
+| Name | The name of the device in Home Assistant (default *OnTheAir Video*). |
+| Username, Password | Only when *Require Authentication* is on in OnTheAir Video's HTTP Server settings. The user needs the level *Modify And Control Playlists* to control playback. Without authentication the password is never sent. |
+| Use HTTPS | Only when a TLS certificate is installed in OnTheAir Video. |
+| Verify SSL certificate | Turn off for a self-signed certificate. |
+
+A discovered instance only asks for the username and password; `user1`, the
+user OnTheAir Video creates by default, is filled in.
+
+### Options
+
+*Settings → Devices & services → Softron OnTheAir Video → Configure*:
+
+| Option | Default | Range | What it does |
+| --- | --- | --- | --- |
+| Polling interval | 2 s | 1–60 s | How often the status is fetched while push is not available. While push works, polling drops to a 30 s heartbeat. |
+| Use push updates | on | | The WebSocket. Switch off if your network blocks it. |
+| Fallback frame rate | 25 | 1–120 fps | Only to convert timecode with frames when OnTheAir Video does not report a frame rate. |
+| Output preview | on | | The artwork and the camera. Switch off to fetch no images at all. |
+
+## Discovery
+
+OnTheAir Video announces itself over Bonjour (`_ontheairvideo_http._tcp`)
+under its *Server Name*. Home Assistant checks the address with `GET /info`,
+without credentials, before it shows a discovery card, so other devices never
+reach you.
+
+**A new IP address is followed.** OnTheAir Video has no serial number, so the
+integration recognises an instance by its Bonjour server name or by its
+computer name, on the same port. When the Mac comes back with another address
+and its old one no longer answers, the entry moves to the new address by itself.
+If two entries would fit, nothing is guessed: the discovery card is shown.
+*Reconfigure* on the entry changes host, port or HTTPS settings by hand.
+
+## Supported functions
 
 | Entity | What it shows |
 |---|---|
@@ -64,9 +123,48 @@ from a dashboard, a phone, a wall tablet or an automation.
 
 The device shows the OnTheAir Video version and build; its *Visit* link opens OnTheAir Video's own web interface (`/web_ui/index.html`).
 
-<sub>Loop, chain, cue mode, the lock and the video output are shown, not switched: OnTheAir Video's API can read them but has no call to change them.</sub>
+The device shows the OnTheAir Video version and build; its *Visit* link opens OnTheAir Video's own web interface (`/web_ui/index.html`).
 
-## Dashboard ideas
+## How data is updated
+
+- **Push first, polling as a safety net.** The integration listens on OnTheAir Video's WebSocket (`/playback`, protocol `playback_update_v1`). While messages stream in they are the truth and polling drops to a 30 s heartbeat that fills in what push does not carry (playlist name, playlist end, next live). When push goes quiet, polling takes over at the configured interval. Right after a command the next poll shows its effect at once.
+- **Playlist properties.** Loop, chain, shuffle and the video output are checked every 5 seconds with one small request, also while push streams. A change of loop or shuffle changes *Next clip* straight away; clips added or removed make the integration read the clip list again, and it is refreshed once a minute while a clip plays.
+- **Front playlist.** With nothing on air the integration shows the settings of the front playlist, or of the playlist that was on air last.
+- **Off is normal.** OnTheAir Video is software that gets quit, on a Mac that sleeps. Setup never fails because of that: the media player shows *off*, the other entities are unavailable, and it reconnects on its own. This is logged once as info, and once when it is back.
+- **Login.** With *Require Authentication* on, the integration logs in with `PUT /authorize` and uses the token it gets; after a restart of OnTheAir Video it logs in again by itself. A refused password starts re-authentication; a user that may not control playback raises a repair under *Settings → System → Repairs*.
+
+### Keeping the database small
+
+Playout clocks change every frame, and OnTheAir Video pushes them about 25
+times a second. This integration keeps all of that out of Home Assistant:
+
+- the media player's position is only re-anchored on a seek, pause or new clip (the frontend moves the progress bar by itself);
+- *Clip ends* and *Playlist ends* are timestamps that stay put while the clip plays;
+- clock-only messages are not passed on at all, unless you enable *Timecode*, *Elapsed* or *Remaining* — then at most once a second.
+
+Result: a playing clip writes **no** state changes until something really
+changes (a new clip, pause, stop). If you enable a clock sensor, consider
+keeping it out of the history:
+
+```yaml
+recorder:
+  exclude:
+    entity_globs:
+      - "sensor.ontheair_video_timecode"
+      - "sensor.ontheair_video_elapsed"
+      - "sensor.ontheair_video_remaining"
+```
+
+## Use cases
+
+- **Tally.** A studio light, an on-air sign or a red dashboard tile follows *On air*.
+- **Countdown for the floor.** A wall tablet shows the clip on air, *Clip ends* as a live countdown and the next clip.
+- **Warnings before the end.** An automation flashes a light or sends a notification a minute before the clip or the playlist ends.
+- **One button for the operator.** *Cue* puts the first frame ready, *Play* starts it, from a phone or a Stream Deck that talks to Home Assistant.
+- **Messages where people look.** When OnTheAir Video refuses something, the reason shows on the dashboard or as a notification instead of in a log.
+- **Room logic.** Dim the lights when the playlist starts, bring them up when it ends.
+
+## Examples
 
 <details>
 <summary><b>On-air tile with countdown</b></summary>
@@ -180,85 +278,65 @@ attribute:
 Frames are converted with the frame rate OnTheAir Video reports; when it does
 not report one, the fallback from the options is used (25 fps by default).
 
-## Options
+## Known limitations
 
-- **Polling interval** — how often the status is fetched when push is not available (default 2 s; 30 s heartbeat while push works)
-- **Use push updates** — the WebSocket; switch off if your network blocks it
-- **Fallback frame rate** — only for timecode with frames
-- **Output preview** — the artwork and the camera; switch off to fetch no images at all
+- **Read only where the API is.** Loop, chain, cue mode, shuffle, the lock and the video output (format and frame rate) can be read, not changed: OnTheAir Video's API has no call for them. The integration does not use the web interface to get around that.
+- **Shuffle.** With shuffle on, OnTheAir Video picks the next clip itself, so *Next clip* stays empty.
+- **Play restarts a playlist.** OnTheAir Video's play always starts from the top, so the media player resumes a paused clip instead, and sends nothing while a clip already plays.
+- **Commands OnTheAir Video refuses do not raise an error.** "Nothing is playing" or "No playlist opened" is normal operating feedback: it goes to *Last message* and the event, not to the log. Automations that depend on a command should check *Playback status* or *Last message*.
+- **At most 10 commands a second** reach OnTheAir Video; more are skipped and reported in *Last message*.
+- **OnTheAir Video Express** has no REST API and is not supported.
+- **IPv4 only** for discovery; an IPv6 address can be entered by hand.
 
-## Tested on
+## Troubleshooting
 
-Built on Softron's REST API documentation (the `api.html` an OnTheAir Video
-instance serves) and the messages of a real OnTheAir Video 4.5 instance. The
-test suite runs against Home Assistant 2026.2 and 2026.10, hassfest of 2026.12
-passes, and the integration was run end to end on Home Assistant 2026.12
-against a stand-in OnTheAir Video (push, commands, preview, quitting and
-restarting).
+| What you see | What to do |
+| --- | --- |
+| The Mac is not discovered | Enable *Remote Control* in OnTheAir Video's HTTP Server settings. Bonjour only crosses VLANs with an mDNS reflector; otherwise add the instance by hand. |
+| *Cannot connect* while setting up | Check host and port (8081, 8082, ...) and that OnTheAir Video is running. Open `http://<host>:8081/info` in a browser on the same network: any answer, also *403* when authentication is on, means the address is right. |
+| The media player stays *off* | OnTheAir Video is quit, or the Mac sleeps. It comes back by itself; the log has one info line for each change. |
+| A repair says the login may not control playback | Give the user *Modify And Control Playlists* or *Full Access* in OnTheAir Video, or pick another user with *Reconfigure*. The repair goes away by itself. |
+| *Last message* says "No playlist opened" | Open a playlist in OnTheAir Video; play starts the front playlist. |
+| Loop, Chain or Next clip stay unknown | No playlist is open, or the clip list could not be read. Download the diagnostics. |
+| Values stay empty on your version | Download the diagnostics of the device (credentials, addresses, computer names, paths and URLs are removed from it) and open an issue. |
 
-<sub>If a value stays empty on your version, download the diagnostics of the
-device (paths, URLs and credentials are removed from it) and open an issue.</sub>
-
-## Keeping the database small
-
-Playout clocks change every frame, and OnTheAir Video pushes them about 25
-times a second. This integration keeps all of that out of Home Assistant:
-
-- the media player's position is only re-anchored on a seek, pause or new clip (the frontend moves the progress bar by itself);
-- *Clip ends* and *Playlist ends* are timestamps that stay put while the clip plays;
-- clock-only messages are not passed on at all, unless you enable *Timecode*, *Elapsed* or *Remaining* — then at most once a second.
-
-Result: a playing clip writes **no** state changes until something really
-changes (a new clip, pause, stop). If you enable a clock sensor, consider
-keeping it out of the history:
+For more detail, add this to `configuration.yaml` and restart:
 
 ```yaml
-recorder:
-  exclude:
-    entity_globs:
-      - "sensor.ontheair_video_timecode"
-      - "sensor.ontheair_video_elapsed"
-      - "sensor.ontheair_video_remaining"
+logger:
+  logs:
+    custom_components.softron_ontheair_video: debug
 ```
 
-<details>
-<summary><b>How it works</b></summary>
-
-- **Push first, polling as a safety net.** The integration listens on OnTheAir Video's WebSocket (`/playback`, protocol `playback_update_v1`). While messages stream in they are the truth and polling drops to a 30 s heartbeat that only fills in what push does not carry (playlist name, playlist end, next live); when push goes quiet, polling takes over at full speed. Right after a command the next poll shows its effect at once.
-- **Off is normal.** OnTheAir Video is software that gets quit and runs on a Mac that sleeps. Setup never fails because of that: the media player shows *off*, the rest is unavailable, and it reconnects on its own.
-- **Login.** When discovered, the setup suggests `user1`, the user OnTheAir Video creates by default. With *Require Authentication* on in OnTheAir Video, the integration logs in with `PUT /authorize` and uses the token it gets; after a restart of OnTheAir Video it logs in again by itself. Without authentication the password is never sent. To control playback the user needs the level *Modify And Control Playlists*.
-- **Refused password.** Home Assistant asks for new credentials (re-authentication), the rest of your setup is untouched.
-- **New address.** Use *Reconfigure* on the entry to change host, port or HTTPS settings.
-- **Messages, not log noise.** When OnTheAir Video refuses a command ("No playlist opened", "Nothing is playing", a user without the right access level) or is not running, the reason goes to *Last message* and the event `softron_ontheair_video_message` — never to the log. OnTheAir Video being quit is logged once as info, and once when it is back. Only real faults (an unexpected answer, a server error) go to the log.
-- **Cue.** Uses OnTheAir Video's own behaviour: a pause while nothing plays cues the front playlist on its first frame; a paused clip is cued again on its first frame. Play then starts it.
-- **Front playlist.** With nothing on air the integration shows the settings of the front playlist (or of the playlist that was on air last); closed playlists leave a gap in OnTheAir Video's numbering, which is skipped.
-- **Playlist changes.** Loop, chain, shuffle and the video output are checked every 5 seconds with one small request, also while push is streaming; nothing is written unless something changed. A switch of loop or shuffle changes *Next clip* straight away; clips added or removed make the integration read the clip list again.
-- **Removal.** Delete the entry under Settings → Devices & Services, then remove the integration in HACS and restart.
-
-</details>
-
-<details>
-<summary><b>Security</b></summary>
+## Security
 
 Keep the playout Mac on a trusted network, turn on authentication in OnTheAir Video and never expose port 8081 to the internet. On top of that the integration:
-- only accepts local addresses, never follows redirects and sends the password only to `/authorize`;
+- only accepts local addresses, never follows redirects and sends the password only to `/authorize`, never during discovery;
 - treats every answer as untrusted: size limits, cleaned texts, broken or absurd JSON ignored;
 - passes at most 10 commands a second, so a looping automation cannot flood the Mac;
 - keeps addresses, credentials, computer names and file paths out of logs and diagnostics.
 
 Releases are signed (SLSA); Ruff with the Bandit rules, CodeQL and OpenSSF Scorecard run on every change. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
-</details>
+## Local only
 
-<a id="local-only"></a><a id="quality-scale"></a>
-<details>
-<summary><b>Local only and quality scale</b></summary>
+The integration only talks to your OnTheAir Video. `scripts/check_local_only.py` (the **Local only** badge) checks the manifest and code: local IoT class, no cloud, no extra packages, no listeners, HTTP and WebSocket connections only from the client through Home Assistant's own session, no hard-coded addresses. Discovery through Home Assistant's own zeroconf is allowed. The tests run against a real local server and check that redirects to anywhere else are never followed.
 
-The integration only talks to your OnTheAir Video. `scripts/check_local_only.py` (the **Local only** badge) checks the manifest and code: local IoT class, no cloud, no extra packages, no listeners, HTTP and WebSocket connections only from the client through Home Assistant's own session, no hard-coded addresses. The tests run against a real local server and check that redirects to anywhere else are never followed.
+## Quality scale
 
-Aligned with the Home Assistant quality scale **Bronze** (a self-assessment; Home Assistant only grades core integrations), see [`quality_scale.yaml`](custom_components/softron_ontheair_video/quality_scale.yaml). One deliberate deviation: setup does not fail while OnTheAir Video is not running, because on a playout Mac that is normal.
+**Aligned with the Home Assistant quality scale: Gold.** The integration follows the Bronze, Silver and Gold rules of the Home Assistant integration quality scale. Home Assistant only grades core integrations, so this is a self-assessment, not an official tier, recorded rule by rule in [`quality_scale.yaml`](custom_components/softron_ontheair_video/quality_scale.yaml).
 
-</details>
+Rules that do not apply are marked exempt there, each with the reason:
+
+- *test-before-setup*: setup deliberately never fails while OnTheAir Video is quit; the connection is tested in the config flow and in reconfigure instead.
+- *dynamic-devices* and *stale-devices*: one entry is one OnTheAir Video instance.
+- *action-setup* and *docs-actions*: the integration registers no actions of its own.
+
+The Tests workflow fails below 95 % line coverage. The suite covers the config flow, discovery and following a new address, reauthentication, reconfigure, the options, setup with OnTheAir Video running and quit, every platform, the repair, translated errors, diagnostics, and the API client against a real local server (logins, refusals, timeouts, oversized and malformed answers, redirects).
+
+## Removal
+
+Delete the entry under *Settings → Devices & services*, then remove the integration in the Marketplace and restart Home Assistant. Nothing is changed in OnTheAir Video itself.
 
 ## License
 

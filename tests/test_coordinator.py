@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_capture_events
+from pytest_homeassistant.common import MockConfigEntry, async_capture_events
 
 from custom_components.softron_ontheair_video.api import OnTheAirVideoError
 from custom_components.softron_ontheair_video.const import EVENT_MESSAGE, HEARTBEAT_INTERVAL

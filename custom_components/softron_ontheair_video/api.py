@@ -531,18 +531,3 @@ class OnTheAirVideoClient:
     async def async_check_connection(self) -> dict[str, Any]:
         """Validate host, port and credentials."""
         return await self.async_get_playing()
-
-    async def async_probe(self) -> bool:
-        """Return True when this address really answers like OnTheAir Video.
-
-        Used by discovery, where a false positive must never reach the user.
-        """
-        try:
-            info = await self.async_get_info()
-        except OnTheAirVideoAuthError:
-            # A password protected instance is still an instance.
-            return True
-        except OnTheAirVideoError:
-            return False
-        name = str(info.get("application_name", ""))
-        return "ontheair" in name.lower().replace(" ", "")

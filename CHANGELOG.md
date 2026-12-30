@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.5.0 - 2026-12-30
+
+Aligned with the Home Assistant quality scale: Gold.
+
+### Added
+- A new IP address is followed: when the Mac comes back on another address, discovery recognises the instance by its Bonjour server name or computer name and moves the entry, instead of offering it as a new device. Only when the old address no longer answers and exactly one entry fits.
+- Repair: when the login's access level is below *Modify And Control Playlists*, a repair explains why commands are refused; it disappears by itself once the level is right.
+- README: Supported devices, Configuration (setup form and options), Discovery, How data is updated, Use cases, Known limitations, Troubleshooting and Quality scale sections.
+
+### Changed
+- Discovery checks an announced address without credentials: a password is never sent to an address that has not been set up.
+- The Time markers switch is unavailable until OnTheAir Video reports its state, so it never switches from a guess.
+- Installation now goes through the Home Assistant Marketplace; badges and install steps are left out of the Marketplace view.
+- Tests use Home Assistant's own test package (`homeassistant` and `pytest-homeassistant` 2026.12.3) and fail below 95 % coverage; hassfest and HACS validation also fail on warnings.
+- Dependabot groups its updates into one pull request per ecosystem.
+
 ## v1.4.0 - 2026-12-19
 
 ### Added
