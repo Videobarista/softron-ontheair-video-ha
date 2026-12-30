@@ -1,16 +1,26 @@
 version: 2
 updates:
+  # One grouped pull request per ecosystem per month instead of one per
+  # dependency. Grouping also keeps CodeQL's init, analyze and upload-sarif
+  # together, and homeassistant with pytest-homeassistant on the same version.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "monthly"
-    # All action updates in one pull request, so CodeQL's init, analyze and
-    # upload-sarif always move together.
+    commit-message:
+      prefix: "ci"
     groups:
       github-actions:
         patterns:
           - "*"
+
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
       interval: "monthly"
+    commit-message:
+      prefix: "ci"
+    groups:
+      python:
+        patterns:
+          - "*"

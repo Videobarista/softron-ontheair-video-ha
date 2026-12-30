@@ -13,12 +13,33 @@ permissions:
 
 jobs:
   hacs:
-    name: HACS validation
+    name: HACS
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main (runs the latest HACS image)
-        with:
-          category: integration
+      # Runs the same image as hacs/action, but directly, so warnings fail the
+      # job as well. The action itself only fails on failed checks, while the
+      # review of a HACS default store submission also looks at its warnings
+      # (for example a missing category). The image validates the repository
+      # through the GitHub API, so no checkout is needed. The token is the
+      # job's own read-only token, handed over by name so it never appears in
+      # the command line or the log.
+      # Deliberately not pinned to a digest: the validation must follow the
+      # current HACS rules, and the job only has read access.
+      - name: Run HACS validation
+        env:
+          INPUT_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          docker run --rm \
+            -e INPUT_CATEGORY=integration \
+            -e INPUT_GITHUB_TOKEN \
+            -e GITHUB_ACTIONS \
+            -e GITHUB_ACTOR \
+            -e GITHUB_REPOSITORY \
+            -e GITHUB_EVENT_PATH=/github/workflow/event.json \
+            -v "$GITHUB_EVENT_PATH:/github/workflow/event.json:ro" \
+            ghcr.io/hacs/action:main 2>&1 | tee "$RUNNER_TEMP/hacs.log"
+          if grep -qiE '^::warning::' "$RUNNER_TEMP/hacs.log"; then
+            echo "::error title=HACS::HACS validation reported warnings; see the lines marked warning above."
+            exit 1
+          fi

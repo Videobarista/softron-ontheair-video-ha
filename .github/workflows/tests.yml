@@ -24,8 +24,10 @@ jobs:
           cache-dependency-path: requirements_test.txt
       - name: Install dependencies
         run: pip install -r requirements_test.txt
+      # Fails below 95 % line coverage (quality scale: test-coverage).
       - name: Run tests
         run: >-
           pytest
           --cov=custom_components.softron_ontheair_video
           --cov-report=term-missing
+          --cov-fail-under=95
