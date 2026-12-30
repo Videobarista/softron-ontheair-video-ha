@@ -28,8 +28,8 @@
         "title": "OnTheAir Video found",
         "description": "Add {name} at {host}:{port}? A login is only used when Require Authentication is on in OnTheAir Video.",
         "data": {
-          "username": "Username",
-          "password": "Password"
+          "username": "[%key:component::softron_ontheair_video::config::step::user::data::username%]",
+          "password": "[%key:component::softron_ontheair_video::config::step::user::data::password%]"
         },
         "data_description": {
           "username": "user1 is the user OnTheAir Video creates by default. Only used when OnTheAir Video asks for a login.",
@@ -40,11 +40,11 @@
         "title": "Log in to OnTheAir Video again",
         "description": "OnTheAir Video refused the credentials for {name}. Enter the current username and password.",
         "data": {
-          "username": "Username",
-          "password": "Password"
+          "username": "[%key:component::softron_ontheair_video::config::step::user::data::username%]",
+          "password": "[%key:component::softron_ontheair_video::config::step::user::data::password%]"
         },
         "data_description": {
-          "username": "As set in OnTheAir Video under Settings > General > HTTP Server.",
+          "username": "[%key:component::softron_ontheair_video::config::step::reauth_confirm::data_description::password%]",
           "password": "As set in OnTheAir Video under Settings > General > HTTP Server."
         }
       },
@@ -52,16 +52,16 @@
         "title": "Change connection",
         "description": "Change the address or security settings of this OnTheAir Video instance.",
         "data": {
-          "host": "Host",
-          "port": "Port",
-          "use_https": "Use HTTPS",
-          "verify_ssl": "Verify SSL certificate"
+          "host": "[%key:component::softron_ontheair_video::config::step::user::data::host%]",
+          "port": "[%key:component::softron_ontheair_video::config::step::user::data::port%]",
+          "use_https": "[%key:component::softron_ontheair_video::config::step::user::data::use_https%]",
+          "verify_ssl": "[%key:component::softron_ontheair_video::config::step::user::data::verify_ssl%]"
         },
         "data_description": {
-          "host": "IP address or host name of the Mac running OnTheAir Video.",
-          "port": "8081 for OnTheAir Video 1, 8082 for instance 2, and so on.",
-          "use_https": "Only when a TLS certificate is installed in OnTheAir Video.",
-          "verify_ssl": "Turn off for a self-signed certificate."
+          "host": "[%key:component::softron_ontheair_video::config::step::user::data_description::host%]",
+          "port": "[%key:component::softron_ontheair_video::config::step::user::data_description::port%]",
+          "use_https": "[%key:component::softron_ontheair_video::config::step::user::data_description::use_https%]",
+          "verify_ssl": "[%key:component::softron_ontheair_video::config::step::user::data_description::verify_ssl%]"
         }
       }
     },

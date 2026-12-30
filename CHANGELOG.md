@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.5.2 - 2026-12-30
+
+### Changed
+- Texts that appear twice in the config flow (host, port, username, password, HTTPS settings in the reauthentication, discovery and reconfigure steps) are references to the setup step in strings.json, as hassfest asks; the translations keep them written out.
+- A test now fails when a flow text is duplicated again, and checks that the English translation matches strings.json.
+
+## v1.5.1 - 2026-12-30
+
+### Changed
+- The status badges show in the Home Assistant Marketplace again; only the GitHub installation steps (the Marketplace button, adding the repository, manual install) are hidden there.
+- A star request at the top of the README, and a GitHub stars badge.
+
 ## v1.5.0 - 2026-12-30
 
 Aligned with the Home Assistant quality scale: Gold.

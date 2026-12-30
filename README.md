@@ -1,6 +1,7 @@
 # Softron OnTheAir Video for Home Assistant
 
-<!-- ha-marketplace:exclude-start -->
+⭐ **Using or liking this integration? Give it a star on [GitHub](https://github.com/Videobarista/softron-ontheair-video-ha)**, it helps others find it.
+
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Ruff workflow](https://github.com/Videobarista/softron-ontheair-video-ha/actions/workflows/ruff.yml/badge.svg?branch=main)](https://github.com/Videobarista/softron-ontheair-video-ha/actions/workflows/ruff.yml)
 [![Hassfest](https://github.com/Videobarista/softron-ontheair-video-ha/actions/workflows/hassfest.yml/badge.svg?branch=main)](https://github.com/Videobarista/softron-ontheair-video-ha/actions/workflows/hassfest.yml)
@@ -13,7 +14,9 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Videobarista/softron-ontheair-video-ha/badge)](https://scorecard.dev/viewer/?uri=github.com/Videobarista/softron-ontheair-video-ha)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/Videobarista/softron-ontheair-video-ha?sort=semver)](https://github.com/Videobarista/softron-ontheair-video-ha/releases)
+[![GitHub stars](https://img.shields.io/github/stars/Videobarista/softron-ontheair-video-ha?style=flat)](https://github.com/Videobarista/softron-ontheair-video-ha/stargazers)
 
+<!-- ha-marketplace:exclude-start -->
 [![Open this repository in the Home Assistant Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Videobarista&repository=softron-ontheair-video-ha&category=integration)
 <!-- ha-marketplace:exclude-end -->
 
@@ -56,7 +59,9 @@ Requires Home Assistant 2025.8 or newer.
 <!-- ha-marketplace:exclude-end -->
 4. Your playout Mac shows up under *Settings → Devices & services* as **Discovered** (see [Discovery](#discovery)); otherwise add it by hand: *Add integration* → *Softron OnTheAir Video*.
 
+<!-- ha-marketplace:exclude-start -->
 <sub>Manual install: copy `custom_components/softron_ontheair_video` to `config/custom_components/` and restart.</sub>
+<!-- ha-marketplace:exclude-end -->
 
 ## Configuration
 
